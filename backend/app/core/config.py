@@ -1,6 +1,10 @@
+from pathlib import Path
 from typing import Annotated
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
@@ -13,21 +17,31 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # Application metadata
     APP_NAME: str = "AI Resume Analyzer"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+
+    # API configuration
     API_V1_PREFIX: str = "/api/v1"
 
+    # Frontend & CORS configuration
+    FRONTEND_URL: str = "http://localhost:5173"
     CORS_ORIGINS: Annotated[list[str], NoDecode] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
 
-    # PostgreSQL / Supabase-compatible connection string
-    DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/ai_resume_analyzer"
+    # Resume upload configuration
+    MAX_UPLOAD_SIZE: int = 5 * 1024 * 1024  # 5 MB in bytes
+    ALLOWED_FILE_EXTENSIONS: Annotated[list[str], NoDecode] = [".pdf"]
+    UPLOAD_DIR: str = "storage/uploads"
 
-    # Provider-independent AI configuration (implemented in later phases)
+    # Database configuration (populated via environment variables)
+    DATABASE_URL: str | None = None
+
+    # Provider-independent AI configuration (configured in later phases)
     AI_PROVIDER: str = "none"
 
     @field_validator("CORS_ORIGINS", mode="before")
@@ -37,6 +51,40 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @field_validator("ALLOWED_FILE_EXTENSIONS", mode="before")
+    @classmethod
+    def parse_allowed_extensions(cls, value: str | list[str]) -> list[str]:
+        """Normalize comma-separated or list extensions to lowercase dot-prefixed form."""
+        raw_items = (
+            [item.strip() for item in value.split(",") if item.strip()]
+            if isinstance(value, str)
+            else list(value)
+        )
+        normalized: list[str] = []
+        for item in raw_items:
+            ext = item.lower()
+            if not ext.startswith("."):
+                ext = f".{ext}"
+            if ext not in normalized:
+                normalized.append(ext)
+        return normalized
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Return deduplicated CORS origins including FRONTEND_URL."""
+        origins = list(self.CORS_ORIGINS)
+        if self.FRONTEND_URL and self.FRONTEND_URL not in origins:
+            origins.append(self.FRONTEND_URL)
+        return origins
+
+    @property
+    def upload_path(self) -> Path:
+        """Resolve local upload directory path outside publicly served frontend assets."""
+        configured = Path(self.UPLOAD_DIR)
+        if configured.is_absolute():
+            return configured
+        return BACKEND_DIR / configured
 
 
 settings = Settings()
