@@ -242,6 +242,67 @@ npm run dev
 | `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
 | `500 Internal Server Error` | Unexpected server error during skill extraction |
 
+### 6. Unified Resume Analysis
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/analyze`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Behavior**: Combines PDF text extraction, rule-based section detection, skill extraction, and basic document metrics (`page_count`, `character_count`, `total_detected_sections`, `total_technical_skills`, `total_soft_skills`) in a single response. Analysis is **100% deterministic** and does **not** call Gemini or any external AI API.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume analyzed successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "document_metrics": {
+      "page_count": 2,
+      "character_count": 1420,
+      "total_detected_sections": 5,
+      "total_technical_skills": 6,
+      "total_soft_skills": 2
+    },
+    "detected_sections": [
+      {
+        "section_name": "technical_skills",
+        "heading": "Technical Skills",
+        "content": "Python, FastAPI, PostgreSQL, Docker",
+        "confidence": 1.0
+      }
+    ],
+    "missing_sections": [
+      "certifications"
+    ],
+    "technical_skills": [
+      {
+        "name": "Python",
+        "category": "programming_languages",
+        "source_sections": ["technical_skills"],
+        "confidence": 1.0
+      }
+    ],
+    "soft_skills": [
+      {
+        "name": "Communication",
+        "category": "soft_skills",
+        "source_sections": ["soft_skills"],
+        "confidence": 1.0
+      }
+    ],
+    "total_skills": 2
+  }
+}
+```
+
+#### Error Responses
+| Status Code | Condition |
+| --- | --- |
+| `400 Bad Request` | Invalid, encrypted, or corrupted PDF document |
+| `404 Not Found` | `resume_id` does not exist or the stored PDF is missing |
+| `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
+| `500 Internal Server Error` | Unexpected server error during resume analysis |
+
 ---
 
 ## License

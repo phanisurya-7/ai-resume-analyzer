@@ -21,10 +21,12 @@ from fastapi import (
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.resume.analyzer import analyze_resume
 from app.resume.pdf_extractor import PDFExtractionError, extract_text_from_pdf
 from app.resume.registry import ResumeMetadataRecord, resume_registry
 from app.resume.schemas import (
     ExtractedResumeData,
+    ResumeAnalysisResponse,
     ResumeExtractionResponse,
     ResumeExtractionResult,
     ResumeSectionsData,
@@ -258,4 +260,45 @@ def extract_skills_for_resume(
             soft_skills=skills.soft_skills,
             total_skills=len(skills.technical_skills) + len(skills.soft_skills),
         ),
+    )
+
+
+@router.post(
+    "/{resume_id}/analyze",
+    response_model=ResumeAnalysisResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Run unified deterministic resume analysis",
+    description=(
+        "Retrieves a previously uploaded PDF resume by UUID, extracts its text, "
+        "detects structured sections, extracts technical and soft skills, and "
+        "computes document metrics deterministically without external AI APIs."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format or image-only/empty PDF with no extractable text."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during resume analysis."},
+    },
+)
+def analyze_uploaded_resume(
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> ResumeAnalysisResponse:
+    """Run unified deterministic analysis on a stored PDF resume."""
+    resume_id_str, record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
+
+    analysis = analyze_resume(
+        resume_id=resume_id_str,
+        extracted_text=extraction.raw_text,
+        filename=record.filename,
+        page_count=extraction.metadata.page_count,
+    )
+
+    return ResumeAnalysisResponse(
+        success=True,
+        message="Resume analyzed successfully",
+        data=analysis,
     )

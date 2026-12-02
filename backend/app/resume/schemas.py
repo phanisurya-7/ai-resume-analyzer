@@ -186,6 +186,74 @@ class ResumeSkillsResponse(BaseModel):
     )
 
 
+class DocumentMetrics(BaseModel):
+    """Deterministic document and extraction summary metrics for a resume."""
+
+    page_count: int = Field(..., ge=0, description="Total number of pages in the resume.")
+    character_count: int = Field(..., ge=0, description="Total extracted character count.")
+    total_detected_sections: int = Field(
+        ...,
+        ge=0,
+        description="Count of canonical resume sections detected.",
+    )
+    total_technical_skills: int = Field(
+        ...,
+        ge=0,
+        description="Count of unique technical skills extracted.",
+    )
+    total_soft_skills: int = Field(
+        ...,
+        ge=0,
+        description="Count of unique soft skills extracted.",
+    )
+
+
+class ResumeAnalysisData(BaseModel):
+    """Unified deterministic resume analysis payload."""
+
+    resume_id: str = Field(..., description="Unique identifier of the uploaded resume.")
+    filename: str = Field(..., description="Sanitized original filename.")
+    document_metrics: DocumentMetrics = Field(
+        ...,
+        description="Basic document and extraction counts.",
+    )
+    detected_sections: list[DetectedSection] = Field(
+        default_factory=list,
+        description="Ordered list of detected resume sections.",
+    )
+    missing_sections: list[str] = Field(
+        default_factory=list,
+        description="Canonical section names missing from the resume.",
+    )
+    technical_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Deduplicated technical skills extracted from resume sections.",
+    )
+    soft_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Deduplicated soft skills extracted from resume sections.",
+    )
+    total_skills: int = Field(
+        default=0,
+        ge=0,
+        description="Combined count of extracted technical and soft skills.",
+    )
+
+
+class ResumeAnalysisResponse(BaseModel):
+    """Standard API response for POST /api/v1/resumes/{resume_id}/analyze."""
+
+    success: bool = Field(default=True, description="Whether resume analysis succeeded.")
+    message: str = Field(
+        default="Resume analyzed successfully",
+        description="Human-readable analysis outcome message.",
+    )
+    data: ResumeAnalysisData = Field(
+        ...,
+        description="Unified deterministic resume analysis result.",
+    )
+
+
 class ResumeValidationResult(BaseModel):
     """Schema representing the outcome of resume file validation."""
 
