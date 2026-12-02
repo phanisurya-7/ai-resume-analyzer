@@ -219,8 +219,11 @@ export function Sidebar({
       {/* Mobile Drawer */}
       <aside
         aria-label="Mobile Navigation"
-        className={`fixed inset-y-0 left-0 z-50 w-72 border-r border-line bg-surface shadow-xl transition-transform duration-200 ease-out lg:hidden ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+        aria-hidden={!isMobileOpen}
+        className={`fixed inset-y-0 left-0 z-50 w-72 border-r border-line bg-surface shadow-xl transition-all duration-200 ease-out lg:hidden ${
+          isMobileOpen
+            ? 'translate-x-0 visible'
+            : '-translate-x-full invisible pointer-events-none'
         }`}
       >
         {renderNavContent(false)}

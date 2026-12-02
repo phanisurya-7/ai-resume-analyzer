@@ -1,8 +1,10 @@
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
   type DragEvent,
+  type FormEvent,
 } from 'react'
 import {
   AlertCircle,
@@ -39,6 +41,7 @@ function formatBytes(bytes: number): string {
 
 export function AnalyzePage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const submitTimerRef = useRef<number | null>(null)
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -54,6 +57,14 @@ export function AnalyzePage() {
   const [isPreparing, setIsPreparing] = useState(false)
   const [submissionNotice, setSubmissionNotice] = useState<string>('')
 
+  useEffect(() => {
+    return () => {
+      if (submitTimerRef.current !== null) {
+        window.clearTimeout(submitTimerRef.current)
+      }
+    }
+  }, [])
+
   const validateAndSetFile = (file: File | undefined) => {
     setSubmissionNotice('')
     if (!file) return
@@ -65,6 +76,12 @@ export function AnalyzePage() {
     if (!isPdf) {
       setSelectedFile(null)
       setFileError('Please select a valid PDF document (.pdf).')
+      return
+    }
+
+    if (file.size === 0) {
+      setSelectedFile(null)
+      setFileError('The selected file is empty. Please choose a valid PDF resume.')
       return
     }
 
@@ -106,6 +123,10 @@ export function AnalyzePage() {
   }
 
   const handleClearForm = () => {
+    if (submitTimerRef.current !== null) {
+      window.clearTimeout(submitTimerRef.current)
+      submitTimerRef.current = null
+    }
     setSelectedFile(null)
     setFileError('')
     setJobTitle('')
@@ -117,7 +138,8 @@ export function AnalyzePage() {
     setIsPreparing(false)
   }
 
-  const handleAnalyzeSubmit = () => {
+  const handleAnalyzeSubmit = (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault()
     let hasError = false
     setSubmissionNotice('')
 
@@ -146,8 +168,13 @@ export function AnalyzePage() {
 
     if (hasError) return
 
+    if (submitTimerRef.current !== null) {
+      window.clearTimeout(submitTimerRef.current)
+    }
+
     setIsPreparing(true)
-    window.setTimeout(() => {
+    submitTimerRef.current = window.setTimeout(() => {
+      submitTimerRef.current = null
       setIsPreparing(false)
       setSubmissionNotice(
         'Your resume and job description passed client validation. Backend document parsing and ATS analysis will run here once the analysis pipeline is connected.',
@@ -173,7 +200,11 @@ export function AnalyzePage() {
       />
 
       {/* Two-Step Workspace */}
-      <div className="grid gap-6 lg:grid-cols-12">
+      <form
+        onSubmit={handleAnalyzeSubmit}
+        noValidate
+        className="grid gap-6 lg:grid-cols-12"
+      >
         {/* Step 1: Resume Upload */}
         <Card padding="lg" className="lg:col-span-5 flex flex-col justify-between">
           <div>
@@ -360,12 +391,12 @@ export function AnalyzePage() {
               </Button>
 
               <Button
+                type="submit"
                 variant="primary"
                 size="md"
                 isLoading={isPreparing}
                 leftIcon={<ScanSearch className="h-4 w-4" />}
                 rightIcon={<ArrowRight className="h-4 w-4" />}
-                onClick={handleAnalyzeSubmit}
               >
                 {isPreparing ? 'Validating...' : 'Analyze Resume'}
               </Button>
@@ -378,7 +409,7 @@ export function AnalyzePage() {
             )}
           </CardContent>
         </Card>
-      </div>
+      </form>
     </div>
   )
 }

@@ -36,6 +36,7 @@ export function Input({
       )}
       <input
         id={id}
+        aria-invalid={Boolean(error)}
         className={[
           controlBaseClasses,
           error
@@ -74,6 +75,7 @@ export function Textarea({
       )}
       <textarea
         id={id}
+        aria-invalid={Boolean(error)}
         className={[
           controlBaseClasses,
           'resize-y leading-relaxed',

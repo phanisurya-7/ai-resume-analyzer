@@ -436,6 +436,7 @@ export function LandingPage() {
                       <button
                         key={tab.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setActivePreviewId(tab.id)}
                         className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left text-sm font-medium transition-colors cursor-pointer ${
                           active

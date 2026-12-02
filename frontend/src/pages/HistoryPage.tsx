@@ -91,14 +91,14 @@ export function HistoryPage() {
             />
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="relative flex items-center">
+          <div className="flex w-full items-center gap-2.5 sm:w-auto">
+            <div className="relative flex flex-1 items-center sm:flex-initial">
               <Filter className="pointer-events-none absolute left-3 h-4 w-4 text-ink-muted" />
               <select
                 value={scoreFilter}
                 onChange={(e) => setScoreFilter(e.target.value as ScoreFilter)}
                 aria-label="Filter by match score"
-                className="h-10 rounded-xl border border-line bg-canvas pl-9 pr-8 text-sm text-ink transition-colors focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 cursor-pointer"
+                className="h-10 w-full rounded-xl border border-line bg-canvas pl-9 pr-8 text-sm text-ink transition-colors focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 sm:w-auto cursor-pointer"
               >
                 <option value="all">All match scores</option>
                 <option value="high">80%+ Strong match</option>

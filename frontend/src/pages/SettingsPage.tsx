@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Palette, ShieldCheck, SlidersHorizontal } from 'lucide-react'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -19,10 +19,25 @@ export function SettingsPage() {
   const [targetRole, setTargetRole] = useState('')
   const [preserveFactualAccuracy, setPreserveFactualAccuracy] = useState(true)
   const [savedFeedback, setSavedFeedback] = useState(false)
+  const feedbackTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current)
+      }
+    }
+  }, [])
 
   const handleSavePreferences = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current)
+    }
     setSavedFeedback(true)
-    window.setTimeout(() => setSavedFeedback(false), 2500)
+    feedbackTimerRef.current = window.setTimeout(() => {
+      feedbackTimerRef.current = null
+      setSavedFeedback(false)
+    }, 2500)
   }
 
   return (
