@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AI Resume Analyzer & Tailored Resume Generator
 
 A portfolio-quality, modular full-stack application for analyzing resumes against target job descriptions, identifying skill gaps, and generating tailored resumes.
@@ -157,3 +158,6 @@ npm run lint
 ## License
 
 This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+=======
+# ai-resume-analyzer
+>>>>>>> bbe5fa4212bc98386509cfc680b46b2d254ee9d4
