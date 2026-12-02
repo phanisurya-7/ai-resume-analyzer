@@ -1,0 +1,140 @@
+# AI Resume Analyzer & Tailored Resume Generator
+
+A modular full-stack application for analyzing resumes against target job descriptions, identifying skill gaps, and generating tailored, ATS-ready resumes.
+
+---
+
+## Technology Stack
+
+### Frontend
+- **React 19** + **TypeScript** + **Vite**
+- **Tailwind CSS v4** (`@tailwindcss/vite`, Light / Dark / System themes)
+- **React Router** (`react-router-dom`)
+- **Axios** & **Lucide React**
+
+### Backend
+- **Python** + **FastAPI**
+- **Pydantic** & **Pydantic Settings**
+- **PyMuPDF** (`pymupdf`) & **python-multipart**
+- **SQLAlchemy** (`psycopg` driver, PostgreSQL / Supabase-compatible)
+
+---
+
+## Project Structure
+
+```text
+ai-resume-analyzer/
+├── frontend/                  # React + Vite + TypeScript SPA
+├── backend/
+│   ├── app/
+│   │   ├── api/v1/endpoints/  # Versioned REST endpoints (health, resumes)
+│   │   ├── core/              # Environment-based configuration
+│   │   ├── db/                # SQLAlchemy Base & session setup
+│   │   ├── resume/            # PDF validation, storage, and extraction modules
+│   │   └── main.py            # FastAPI application & CORS setup
+│   ├── storage/uploads/       # Private local upload directory (gitignored)
+│   ├── tests/                 # Pytest automated test suite
+│   └── requirements.txt
+└── docs/
+    └── architecture.md        # System & module architecture
+```
+
+---
+
+## Environment Setup
+
+1. **Backend environment file**:
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
+2. **Frontend environment file**:
+   ```bash
+   cp frontend/.env.example frontend/.env
+   ```
+
+Never commit `.env` files, uploaded resumes, API keys, or credentials to Git.
+
+---
+
+## Installation & Development Commands
+
+### Backend
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+- Swagger UI: `http://localhost:8000/docs` (also redirected from `/api/v1/docs`)
+- Health endpoint: `http://localhost:8000/api/v1/health`
+
+Run backend tests:
+```powershell
+cd backend
+pytest -v
+```
+
+### Frontend
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+- Frontend dev server: `http://localhost:5173`
+- Production build & lint: `npm run build` and `npm run lint`
+
+---
+
+## API Documentation
+
+### 1. Health Check
+- **Endpoint**: `GET /api/v1/health`
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "status": "healthy",
+    "application": "AI Resume Analyzer",
+    "version": "1.0.0"
+  }
+  ```
+
+### 2. Upload PDF Resume
+> **Development Notice:** Authentication is not implemented yet. This endpoint is currently intended for local development only and must be protected with authentication and rate limiting before any public deployment.
+
+- **Endpoint**: `POST /api/v1/resumes/upload`
+- **Request Format**: `multipart/form-data`
+  - Field name: `file` (required)
+- **Supported File Type**: PDF only (`.pdf` extension, `%PDF-` magic signature, and structural validation via PyMuPDF)
+- **File Size Limit**: `5 MB` (`5242880` bytes by default via `MAX_UPLOAD_SIZE`)
+- **Storage Behavior**: Stored privately in `backend/storage/uploads/` using a server-generated UUID filename (`<uuid>.pdf`). Original filenames are sanitized and returned as metadata only; filesystem paths are never exposed.
+
+#### Success Response (`201 Created`)
+```json
+{
+  "success": true,
+  "message": "Resume uploaded successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "file_size": 245760,
+    "content_type": "application/pdf",
+    "status": "uploaded"
+  }
+}
+```
+
+#### Error Responses
+| Status Code | Condition |
+| --- | --- |
+| `400 Bad Request` | Empty file, invalid `%PDF-` signature, malformed/corrupted PDF, or password-encrypted PDF |
+| `413 Content Too Large` | Uploaded file exceeds `MAX_UPLOAD_SIZE` |
+| `415 Unsupported Media Type` | File extension is missing or not in `ALLOWED_FILE_EXTENSIONS` (`.pdf`) |
+| `422 Unprocessable Content` | Missing `file` field or invalid/empty filename |
+| `500 Internal Server Error` | Unexpected server error while processing the upload (partial files are cleaned up automatically) |
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).

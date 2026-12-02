@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -12,8 +13,8 @@ def create_application() -> FastAPI:
         version=settings.APP_VERSION,
         debug=settings.DEBUG,
         openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
-        docs_url=f"{settings.API_V1_PREFIX}/docs",
-        redoc_url=f"{settings.API_V1_PREFIX}/redoc",
+        docs_url="/docs",
+        redoc_url="/redoc",
     )
 
     application.add_middleware(
@@ -23,6 +24,11 @@ def create_application() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.get(f"{settings.API_V1_PREFIX}/docs", include_in_schema=False)
+    def redirect_v1_docs() -> RedirectResponse:
+        """Preserve /api/v1/docs access by redirecting to /docs."""
+        return RedirectResponse(url="/docs")
 
     application.include_router(api_router, prefix=settings.API_V1_PREFIX)
 

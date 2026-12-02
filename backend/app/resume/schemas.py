@@ -1,4 +1,36 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class UploadedResumeData(BaseModel):
+    """Metadata returned after a resume PDF is securely stored."""
+
+    resume_id: str = Field(..., description="Server-generated unique resume UUID.")
+    filename: str = Field(..., description="Sanitized original filename.")
+    file_size: int = Field(..., ge=1, description="Uploaded file size in bytes.")
+    content_type: Literal["application/pdf"] = Field(
+        default="application/pdf",
+        description="Validated MIME content type.",
+    )
+    status: Literal["uploaded"] = Field(
+        default="uploaded",
+        description="Current processing status of the uploaded resume.",
+    )
+
+
+class ResumeUploadResponse(BaseModel):
+    """Standard API response for POST /api/v1/resumes/upload."""
+
+    success: bool = Field(default=True, description="Whether the upload succeeded.")
+    message: str = Field(
+        default="Resume uploaded successfully",
+        description="Human-readable upload outcome message.",
+    )
+    data: UploadedResumeData = Field(
+        ...,
+        description="Metadata for the stored resume file.",
+    )
 
 
 class ResumeValidationResult(BaseModel):
