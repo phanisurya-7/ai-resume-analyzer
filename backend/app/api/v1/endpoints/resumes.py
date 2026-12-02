@@ -29,9 +29,12 @@ from app.resume.schemas import (
     ResumeExtractionResult,
     ResumeSectionsData,
     ResumeSectionsResponse,
+    ResumeSkillsData,
+    ResumeSkillsResponse,
     ResumeUploadResponse,
 )
 from app.resume.section_detector import detect_resume_sections
+from app.resume.skill_extractor import extract_skills_from_sections
 from app.resume.validators import ResumeUploadError, validate_and_store_resume
 
 logger = logging.getLogger(__name__)
@@ -213,5 +216,46 @@ def detect_sections_for_resume(
             resume_id=resume_id_str,
             detected_sections=detection.detected_sections,
             missing_sections=detection.missing_sections,
+        ),
+    )
+
+
+@router.post(
+    "/{resume_id}/skills",
+    response_model=ResumeSkillsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Extract technical and soft skills from an uploaded PDF resume",
+    description=(
+        "Reuses PDF text extraction and section detection to deterministically "
+        "extract deduplicated technical and soft skills from relevant resume sections."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format or image-only/empty PDF with no extractable text."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during skill extraction."},
+    },
+)
+def extract_skills_for_resume(
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> ResumeSkillsResponse:
+    """Extract technical and soft skills from a stored PDF resume."""
+    resume_id_str, _record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
+
+    sections = detect_resume_sections(extraction.raw_text)
+    skills = extract_skills_from_sections(sections)
+
+    return ResumeSkillsResponse(
+        success=True,
+        message="Resume skills extracted successfully",
+        data=ResumeSkillsData(
+            resume_id=resume_id_str,
+            technical_skills=skills.technical_skills,
+            soft_skills=skills.soft_skills,
+            total_skills=len(skills.technical_skills) + len(skills.soft_skills),
         ),
     )

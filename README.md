@@ -200,6 +200,48 @@ npm run dev
 | `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
 | `500 Internal Server Error` | Unexpected server error during section detection |
 
+### 5. Extract Resume Skills
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/skills`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Behavior**: Reuses PDF extraction and section detection to deterministically extract deduplicated technical and soft skills from `technical_skills`, `soft_skills`, `work_experience`, `internships`, and `projects` sections without fabricating or inferring skills from titles.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume skills extracted successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "technical_skills": [
+      {
+        "name": "Python",
+        "category": "programming_languages",
+        "source_sections": ["technical_skills", "work_experience"],
+        "confidence": 1.0
+      }
+    ],
+    "soft_skills": [
+      {
+        "name": "Communication",
+        "category": "soft_skills",
+        "source_sections": ["soft_skills"],
+        "confidence": 1.0
+      }
+    ],
+    "total_skills": 2
+  }
+}
+```
+
+#### Error Responses
+| Status Code | Condition |
+| --- | --- |
+| `400 Bad Request` | Invalid, encrypted, or corrupted PDF document |
+| `404 Not Found` | `resume_id` does not exist or the stored PDF is missing |
+| `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
+| `500 Internal Server Error` | Unexpected server error during skill extraction |
+
 ---
 
 ## License

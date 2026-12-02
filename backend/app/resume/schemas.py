@@ -119,6 +119,73 @@ class ResumeSectionsResponse(BaseModel):
     )
 
 
+class ExtractedSkill(BaseModel):
+    """Single canonical skill extracted deterministically from resume sections."""
+
+    name: str = Field(..., description="Normalized canonical skill name.")
+    category: str = Field(..., description="Skill category identifier.")
+    source_sections: list[str] = Field(
+        default_factory=list,
+        description="Resume section names where the skill was explicitly matched.",
+    )
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Deterministic confidence score: 1.0 when matched in a dedicated skills "
+            "section, 0.95 across multiple experience/project sections, 0.9 in a single "
+            "experience/project section."
+        ),
+    )
+
+
+class SkillExtractionResult(BaseModel):
+    """Structured technical and soft skills extracted from resume sections."""
+
+    technical_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Deduplicated list of matched technical skills.",
+    )
+    soft_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Deduplicated list of matched soft skills.",
+    )
+
+
+class ResumeSkillsData(BaseModel):
+    """Skill extraction payload returned by the skills API endpoint."""
+
+    resume_id: str = Field(..., description="Unique identifier of the uploaded resume.")
+    technical_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Extracted technical skills.",
+    )
+    soft_skills: list[ExtractedSkill] = Field(
+        default_factory=list,
+        description="Extracted soft skills.",
+    )
+    total_skills: int = Field(
+        default=0,
+        ge=0,
+        description="Total count of extracted technical and soft skills.",
+    )
+
+
+class ResumeSkillsResponse(BaseModel):
+    """Standard API response for POST /api/v1/resumes/{resume_id}/skills."""
+
+    success: bool = Field(default=True, description="Whether skill extraction succeeded.")
+    message: str = Field(
+        default="Resume skills extracted successfully",
+        description="Human-readable skill extraction outcome message.",
+    )
+    data: ResumeSkillsData = Field(
+        ...,
+        description="Extracted technical and soft skills.",
+    )
+
+
 class ResumeValidationResult(BaseModel):
     """Schema representing the outcome of resume file validation."""
 
