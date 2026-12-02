@@ -1,1 +1,80 @@
 @import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-main: #f8fafc;
+  --bg-secondary: #f1f5f9;
+  --bg-card: #ffffff;
+  --brand: #6546f5;
+  --brand-hover: #5435dc;
+  --brand-soft: rgba(101, 70, 245, 0.08);
+  --text-heading: #111827;
+  --text-secondary: #64748b;
+  --border-default: #e5e7eb;
+  --status-success: #16a34a;
+  --status-success-soft: rgba(22, 163, 74, 0.1);
+  --status-warning: #d97706;
+  --status-warning-soft: rgba(217, 119, 6, 0.1);
+  --status-error: #dc2626;
+  --status-error-soft: rgba(220, 38, 38, 0.1);
+}
+
+.dark {
+  --bg-main: #0b1020;
+  --bg-secondary: #111827;
+  --bg-card: #151d30;
+  --brand: #8b7cff;
+  --brand-hover: #a195ff;
+  --brand-soft: rgba(139, 124, 255, 0.14);
+  --text-heading: #f8fafc;
+  --text-secondary: #94a3b8;
+  --border-default: #263249;
+  --status-success: #22c55e;
+  --status-success-soft: rgba(34, 197, 94, 0.14);
+  --status-warning: #f59e0b;
+  --status-warning-soft: rgba(245, 158, 11, 0.14);
+  --status-error: #ef4444;
+  --status-error-soft: rgba(239, 68, 68, 0.14);
+}
+
+@theme inline {
+  --color-canvas: var(--bg-main);
+  --color-surface: var(--bg-card);
+  --color-surface-secondary: var(--bg-secondary);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-ink: var(--text-heading);
+  --color-ink-muted: var(--text-secondary);
+  --color-line: var(--border-default);
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-error: var(--status-error);
+  --color-error-soft: var(--status-error-soft);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family:
+      'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+      'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  }
+
+  body {
+    background-color: var(--bg-main);
+    color: var(--text-heading);
+    overflow-x: hidden;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  ::selection {
+    background-color: var(--brand-soft);
+    color: var(--brand);
+  }
+}
