@@ -64,6 +64,61 @@ class ResumeExtractionResponse(BaseModel):
     )
 
 
+class DetectedSection(BaseModel):
+    """Single detected resume section with extracted original content."""
+
+    section_name: str = Field(..., description="Canonical snake_case section identifier.")
+    heading: str = Field(..., description="Detected heading text from the resume.")
+    content: str = Field(..., description="Original section content preserved verbatim.")
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Heading detection confidence score between 0.0 and 1.0.",
+    )
+
+
+class SectionDetectionResult(BaseModel):
+    """Result returned by the deterministic section detection engine."""
+
+    detected_sections: list[DetectedSection] = Field(
+        default_factory=list,
+        description="Ordered list of recognized sections with extracted content.",
+    )
+    missing_sections: list[str] = Field(
+        default_factory=list,
+        description="Canonical section identifiers not found in the resume.",
+    )
+
+
+class ResumeSectionsData(BaseModel):
+    """Section detection payload returned by the sections API endpoint."""
+
+    resume_id: str = Field(..., description="Unique identifier of the uploaded resume.")
+    detected_sections: list[DetectedSection] = Field(
+        default_factory=list,
+        description="Ordered list of detected resume sections.",
+    )
+    missing_sections: list[str] = Field(
+        default_factory=list,
+        description="Canonical section names missing from the resume.",
+    )
+
+
+class ResumeSectionsResponse(BaseModel):
+    """Standard API response for POST /api/v1/resumes/{resume_id}/sections."""
+
+    success: bool = Field(default=True, description="Whether section detection succeeded.")
+    message: str = Field(
+        default="Resume sections detected successfully",
+        description="Human-readable section detection outcome message.",
+    )
+    data: ResumeSectionsData = Field(
+        ...,
+        description="Detected and missing resume sections.",
+    )
+
+
 class ResumeValidationResult(BaseModel):
     """Schema representing the outcome of resume file validation."""
 

@@ -164,6 +164,42 @@ npm run dev
 | `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
 | `500 Internal Server Error` | Unexpected server error during text extraction |
 
+### 4. Detect Resume Sections
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/sections`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Behavior**: Reuses the PDF text extraction engine and runs deterministic, rule-based heading detection (no external AI APIs) to segment the resume into canonical sections while preserving original wording and bullet formatting.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume sections detected successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "detected_sections": [
+      {
+        "section_name": "technical_skills",
+        "heading": "Technical Skills",
+        "content": "Python, Django, FastAPI, SQL",
+        "confidence": 1.0
+      }
+    ],
+    "missing_sections": [
+      "certifications"
+    ]
+  }
+}
+```
+
+#### Error Responses
+| Status Code | Condition |
+| --- | --- |
+| `400 Bad Request` | Invalid, encrypted, or corrupted PDF document |
+| `404 Not Found` | `resume_id` does not exist or the stored PDF is missing |
+| `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
+| `500 Internal Server Error` | Unexpected server error during section detection |
+
 ---
 
 ## License

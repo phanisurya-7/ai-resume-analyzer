@@ -1,4 +1,4 @@
-"""Resume upload and text extraction endpoints.
+"""Resume upload, text extraction, and section detection endpoints.
 
 NOTE: Authentication is not implemented yet. These endpoints are intended for
 local development only and must be protected with authentication and rate limiting
@@ -26,8 +26,12 @@ from app.resume.registry import ResumeMetadataRecord, resume_registry
 from app.resume.schemas import (
     ExtractedResumeData,
     ResumeExtractionResponse,
+    ResumeExtractionResult,
+    ResumeSectionsData,
+    ResumeSectionsResponse,
     ResumeUploadResponse,
 )
+from app.resume.section_detector import detect_resume_sections
 from app.resume.validators import ResumeUploadError, validate_and_store_resume
 
 logger = logging.getLogger(__name__)
@@ -44,6 +48,44 @@ class ErrorDetailResponse(BaseModel):
 def get_upload_dir() -> Path:
     """Provide the configured private upload directory (overridable in tests)."""
     return settings.upload_path
+
+
+def _resolve_and_extract_resume(
+    resume_id: UUID,
+    upload_dir: Path,
+) -> tuple[str, ResumeMetadataRecord, ResumeExtractionResult]:
+    """Resolve stored PDF safely via registry and extract its text using existing service."""
+    resume_id_str = str(resume_id)
+    record = resume_registry.get(resume_id_str)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resume not found.",
+        )
+
+    resolved_dir = upload_dir.resolve()
+    target_path = (resolved_dir / record.stored_filename).resolve()
+    if target_path.parent != resolved_dir or not target_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Stored resume file could not be found.",
+        )
+
+    try:
+        extraction = extract_text_from_pdf(
+            file_path=target_path,
+            filename=record.filename,
+        )
+    except PDFExtractionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error during resume text extraction.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An unexpected error occurred while processing the resume.",
+        ) from exc
+
+    return resume_id_str, record, extraction
 
 
 @router.post(
@@ -118,35 +160,10 @@ def extract_resume_text(
     upload_dir: Path = Depends(get_upload_dir),
 ) -> ResumeExtractionResponse:
     """Extract readable text and metadata from a previously uploaded PDF resume."""
-    resume_id_str = str(resume_id)
-    record = resume_registry.get(resume_id_str)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Resume not found.",
-        )
-
-    resolved_dir = upload_dir.resolve()
-    target_path = (resolved_dir / record.stored_filename).resolve()
-    if target_path.parent != resolved_dir or not target_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Stored resume file could not be found.",
-        )
-
-    try:
-        extraction = extract_text_from_pdf(
-            file_path=target_path,
-            filename=record.filename,
-        )
-    except PDFExtractionError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except Exception as exc:
-        logger.exception("Unexpected error during resume text extraction.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An unexpected error occurred while extracting text from the resume.",
-        ) from exc
+    resume_id_str, record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
 
     return ResumeExtractionResponse(
         success=True,
@@ -157,5 +174,44 @@ def extract_resume_text(
             page_count=extraction.metadata.page_count,
             character_count=extraction.metadata.character_count,
             extracted_text=extraction.raw_text,
+        ),
+    )
+
+
+@router.post(
+    "/{resume_id}/sections",
+    response_model=ResumeSectionsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Detect structured sections from an uploaded PDF resume",
+    description=(
+        "Extracts text from a previously uploaded PDF resume and detects standard "
+        "resume sections deterministically using rule-based heading analysis."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format or image-only/empty PDF with no extractable text."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during section detection."},
+    },
+)
+def detect_sections_for_resume(
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> ResumeSectionsResponse:
+    """Extract text from a stored resume PDF and detect its structured sections."""
+    resume_id_str, _record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
+
+    detection = detect_resume_sections(extraction.raw_text)
+
+    return ResumeSectionsResponse(
+        success=True,
+        message="Resume sections detected successfully",
+        data=ResumeSectionsData(
+            resume_id=resume_id_str,
+            detected_sections=detection.detected_sections,
+            missing_sections=detection.missing_sections,
         ),
     )
