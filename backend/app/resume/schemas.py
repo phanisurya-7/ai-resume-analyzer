@@ -33,6 +33,37 @@ class ResumeUploadResponse(BaseModel):
     )
 
 
+class ExtractedResumeData(BaseModel):
+    """Extracted text payload returned by the resume extraction endpoint."""
+
+    resume_id: str = Field(..., description="Unique identifier of the uploaded resume.")
+    filename: str = Field(..., description="Sanitized original filename.")
+    page_count: int = Field(..., ge=1, description="Number of pages processed in the PDF.")
+    character_count: int = Field(
+        ...,
+        ge=1,
+        description="Total character count of the normalized extracted text.",
+    )
+    extracted_text: str = Field(
+        ...,
+        description="Normalized plain text extracted from the PDF resume.",
+    )
+
+
+class ResumeExtractionResponse(BaseModel):
+    """Standard API response for POST /api/v1/resumes/{resume_id}/extract."""
+
+    success: bool = Field(default=True, description="Whether text extraction succeeded.")
+    message: str = Field(
+        default="Resume text extracted successfully",
+        description="Human-readable extraction outcome message.",
+    )
+    data: ExtractedResumeData = Field(
+        ...,
+        description="Extracted text and document statistics.",
+    )
+
+
 class ResumeValidationResult(BaseModel):
     """Schema representing the outcome of resume file validation."""
 
@@ -58,7 +89,7 @@ class ExtractedResumeMetadata(BaseModel):
 
 
 class ResumeExtractionResult(BaseModel):
-    """Placeholder contract for extracted resume text and document metadata."""
+    """Structured result containing extracted resume text and document metadata."""
 
     filename: str = Field(..., description="Original uploaded filename.")
     raw_text: str = Field(

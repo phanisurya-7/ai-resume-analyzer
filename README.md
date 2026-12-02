@@ -133,6 +133,37 @@ npm run dev
 | `422 Unprocessable Content` | Missing `file` field or invalid/empty filename |
 | `500 Internal Server Error` | Unexpected server error while processing the upload (partial files are cleaned up automatically) |
 
+### 3. Extract Resume Text
+> **Temporary Registry Notice:** Uploaded resume metadata is currently held in a temporary in-memory registry (`backend/app/resume/registry.py`) to map `resume_id` to the stored UUID file. It will be replaced by PostgreSQL / Supabase persistence in a later phase.
+
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/extract`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Behavior**: Locates the stored PDF via the server-side registry, extracts text page-by-page using PyMuPDF, and normalizes excessive whitespace while preserving headings, bullets, technical terms, emails, phone numbers, and dates.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume text extracted successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "page_count": 2,
+    "character_count": 3500,
+    "extracted_text": "John Doe..."
+  }
+}
+```
+
+#### Error Responses
+| Status Code | Condition |
+| --- | --- |
+| `400 Bad Request` | Invalid, encrypted, or corrupted PDF document |
+| `404 Not Found` | `resume_id` does not exist in the registry or the stored PDF is missing |
+| `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
+| `500 Internal Server Error` | Unexpected server error during text extraction |
+
 ---
 
 ## License

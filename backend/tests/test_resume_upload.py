@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.api.v1.endpoints.resumes import get_upload_dir
 from app.core.config import settings
 from app.main import app
+from app.resume.registry import resume_registry
 from app.resume.validators import ResumeUploadError, validate_and_store_resume
 
 
@@ -40,10 +41,12 @@ def _build_encrypted_pdf() -> bytes:
 @pytest.fixture
 def upload_client(tmp_path: Path):
     """Provide a TestClient configured with an isolated temporary upload directory."""
+    resume_registry.clear()
     app.dependency_overrides[get_upload_dir] = lambda: tmp_path
     with TestClient(app) as client:
         yield client, tmp_path
     app.dependency_overrides.clear()
+    resume_registry.clear()
 
 
 def test_valid_pdf_upload_success(upload_client) -> None:
