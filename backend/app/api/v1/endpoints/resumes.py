@@ -30,6 +30,8 @@ from app.job_description.parser import (
 from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.matcher import match_resume_to_job
 from app.matching.schemas import ResumeMatchData, ResumeMatchRequest, ResumeMatchResponse
+from app.recommendations.engine import generate_recommendations
+from app.recommendations.schemas import RecommendationsRequest, RecommendationsResponse
 from app.resume.analyzer import analyze_resume
 from app.resume.pdf_extractor import PDFExtractionError, extract_text_from_pdf
 from app.resume.registry import ResumeMetadataRecord, resume_registry
@@ -428,4 +430,55 @@ def score_uploaded_resume_ats(
         success=True,
         message="ATS-style score calculated successfully",
         data=ats_result,
+    )
+
+
+@router.post(
+    "/{resume_id}/recommendations",
+    response_model=RecommendationsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate deterministic ATS recommendations for an uploaded resume",
+    description=(
+        "Runs PDF extraction, resume analysis, JD parsing, resume-JD matching, and "
+        "ATS-style scoring, then generates actionable, non-fabricating recommendations "
+        "with priority counts without external AI or persistence."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format, invalid JD input, or unextractable PDF."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during recommendation generation."},
+    },
+)
+def generate_resume_recommendations(
+    payload: RecommendationsRequest,
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> RecommendationsResponse:
+    """Generate actionable, evidence-based recommendations for a stored PDF resume."""
+    extraction, resume_analysis, jd_analysis, match_result = _run_resume_jd_matching_pipeline(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+        job_description_text=payload.job_description_text,
+    )
+
+    ats_result = calculate_ats_score(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+        matching_result=match_result,
+        extracted_text=extraction.raw_text,
+    )
+
+    recommendations_result = generate_recommendations(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+        matching_result=match_result,
+        ats_score_result=ats_result,
+        extracted_text=extraction.raw_text,
+    )
+
+    return RecommendationsResponse(
+        success=True,
+        message="Resume recommendations generated successfully",
+        data=recommendations_result,
     )

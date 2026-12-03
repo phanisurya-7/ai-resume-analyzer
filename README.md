@@ -518,6 +518,61 @@ npm run dev
 }
 ```
 
+### 10. ATS Recommendations
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/recommendations`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Request Body (`application/json`)**:
+  ```json
+  {
+    "job_description_text": "Required Qualifications\n• 3+ years of Python experience\n• Python, FastAPI, Docker\nPreferred Qualifications\n• AWS preferred"
+  }
+  ```
+- **Recommendation Categories & Priority Rules**:
+  - `missing_required_skills`: `high` for missing required technical skills, `medium` for missing required soft skills.
+  - `preferred_skills`: `low` for missing preferred skills (explicitly noted as optional).
+  - `resume_structure`: `high` when `Skills` or `Experience or Projects` core groups are missing, `medium` when `Summary/Objective` or `Education` is missing. Absent optional sections (`publications`, `interests`, etc.) are never penalized or recommended.
+  - `qualification_evidence`: `medium` for unverified (`not_verified`) required qualifications, `low` for unverified preferred qualifications.
+  - `contact_and_readability`: `high` for missing email or minimal extracted text (`< 200` chars / `0` sections), `medium` for missing phone, `low` for page count outside `1–4`. Visual PDF layout defects are never claimed.
+  - `content_clarity`: `medium` for passive bullet phrasing (`"Responsible for..."`, `"Worked on..."`, etc.), `low` for very brief bullets (`<= 4` words or `< 25` chars) or missing quantifiable outcomes.
+- **Anti-Fabrication Safeguards**:
+  - Every skill, qualification, and wording suggestion instructs the user to add details **only** if genuinely possessed (`requires_user_confirmation: true`).
+  - Missing measurable outcomes suggest placeholders (e.g., `"[reduced latency by X%]"`) rather than inventing metrics, achievements, or technologies.
+- **Known Limitations**:
+  - Deterministic pattern matching does not understand domain nuance beyond explicit phrasing rules and the built-in skill dictionary.
+  - Visual PDF formatting/layout is not inspected.
+  - Recommendations and JD inputs are not persisted.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume recommendations generated successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "recommendations": [
+      {
+        "recommendation_id": "rec-001",
+        "category": "missing_required_skills",
+        "priority": "high",
+        "title": "Address missing required skill: Docker",
+        "explanation": "The job description lists Docker as a required technical skill, and it was not found in your extracted resume skills.",
+        "suggested_action": "Add Docker to your Skills or Work Experience section only if you genuinely possess hands-on experience with it. Do not list skills you have not used.",
+        "evidence_source": "JD required technical skill: Docker",
+        "requires_user_confirmation": true
+      }
+    ],
+    "total_recommendations": 1,
+    "priority_counts": {
+      "high": 1,
+      "medium": 0,
+      "low": 0
+    }
+  }
+}
+```
+
 ---
 
 ## License
