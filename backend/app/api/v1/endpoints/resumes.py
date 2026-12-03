@@ -20,18 +20,22 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
+from app.ats.schemas import ATSScoreRequest, ATSScoreResponse
+from app.ats.scorer import calculate_ats_score
 from app.core.config import settings
 from app.job_description.parser import (
     JobDescriptionValidationError,
     analyze_job_description,
 )
+from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.matcher import match_resume_to_job
-from app.matching.schemas import ResumeMatchRequest, ResumeMatchResponse
+from app.matching.schemas import ResumeMatchData, ResumeMatchRequest, ResumeMatchResponse
 from app.resume.analyzer import analyze_resume
 from app.resume.pdf_extractor import PDFExtractionError, extract_text_from_pdf
 from app.resume.registry import ResumeMetadataRecord, resume_registry
 from app.resume.schemas import (
     ExtractedResumeData,
+    ResumeAnalysisData,
     ResumeAnalysisResponse,
     ResumeExtractionResponse,
     ResumeExtractionResult,
@@ -97,6 +101,44 @@ def _resolve_and_extract_resume(
         ) from exc
 
     return resume_id_str, record, extraction
+
+
+def _run_resume_jd_matching_pipeline(
+    resume_id: UUID,
+    upload_dir: Path,
+    job_description_text: str,
+) -> tuple[
+    ResumeExtractionResult,
+    ResumeAnalysisData,
+    JobDescriptionAnalysisData,
+    ResumeMatchData,
+]:
+    """Run extraction, resume analysis, JD parsing, and matching cleanly."""
+    resume_id_str, record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
+
+    resume_analysis = analyze_resume(
+        resume_id=resume_id_str,
+        extracted_text=extraction.raw_text,
+        filename=record.filename,
+        page_count=extraction.metadata.page_count,
+    )
+
+    try:
+        jd_analysis = analyze_job_description(job_description_text)
+    except JobDescriptionValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    match_result = match_resume_to_job(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+    )
+    return extraction, resume_analysis, jd_analysis, match_result
 
 
 @router.post(
@@ -333,33 +375,57 @@ def match_uploaded_resume_to_job(
     upload_dir: Path = Depends(get_upload_dir),
 ) -> ResumeMatchResponse:
     """Compare an analyzed stored resume against parsed job description requirements."""
-    resume_id_str, record, extraction = _resolve_and_extract_resume(
+    _, _, _, match_result = _run_resume_jd_matching_pipeline(
         resume_id=resume_id,
         upload_dir=upload_dir,
-    )
-
-    resume_analysis = analyze_resume(
-        resume_id=resume_id_str,
-        extracted_text=extraction.raw_text,
-        filename=record.filename,
-        page_count=extraction.metadata.page_count,
-    )
-
-    try:
-        jd_analysis = analyze_job_description(payload.job_description_text)
-    except JobDescriptionValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-
-    match_result = match_resume_to_job(
-        resume_analysis=resume_analysis,
-        job_description_analysis=jd_analysis,
+        job_description_text=payload.job_description_text,
     )
 
     return ResumeMatchResponse(
         success=True,
         message="Resume matched against job description successfully",
         data=match_result,
+    )
+
+
+@router.post(
+    "/{resume_id}/ats-score",
+    response_model=ATSScoreResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Calculate explainable ATS-style score for an uploaded resume",
+    description=(
+        "Evaluates a stored PDF resume against a job description using deterministic "
+        "weighted scoring across skill match, verified qualifications, resume structure, "
+        "and contact/readability signals without external AI or persistence."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format, invalid JD input, or unextractable PDF."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during ATS-style scoring."},
+    },
+)
+def score_uploaded_resume_ats(
+    payload: ATSScoreRequest,
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> ATSScoreResponse:
+    """Calculate a transparent ATS-style score for a stored PDF resume against a JD."""
+    extraction, resume_analysis, jd_analysis, match_result = _run_resume_jd_matching_pipeline(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+        job_description_text=payload.job_description_text,
+    )
+
+    ats_result = calculate_ats_score(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+        matching_result=match_result,
+        extracted_text=extraction.raw_text,
+    )
+
+    return ATSScoreResponse(
+        success=True,
+        message="ATS-style score calculated successfully",
+        data=ats_result,
     )

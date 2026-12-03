@@ -445,6 +445,79 @@ npm run dev
 }
 ```
 
+### 9. Explainable ATS-Style Scoring
+> **Disclaimer:** This is a transparent, project-specific deterministic score derived from extracted resume text and job description matching. It does **not** replicate any proprietary commercial ATS algorithm and does **not** guarantee interview or hiring outcomes.
+
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/ats-score`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Request Body (`application/json`)**:
+  ```json
+  {
+    "job_description_text": "Required Qualifications\n• 3+ years of Python experience\n• Python, FastAPI, PostgreSQL\n• Strong Communication"
+  }
+  ```
+- **Component Base Weights**:
+  | Component | Base Weight |
+  | --- | ---: |
+  | Required technical skills | 40 |
+  | Preferred technical skills | 10 |
+  | Required soft skills | 10 |
+  | Preferred soft skills | 5 |
+  | Education and qualifications | 15 |
+  | Resume structure and completeness | 10 |
+  | Contact information and readability | 10 |
+  | **Total** | **100** |
+- **Score Label Thresholds**:
+  - `85.0 - 100.0`: `Excellent`
+  - `70.0 - 84.99`: `Good`
+  - `50.0 - 69.99`: `Fair`
+  - `0.0 - 49.99`: `Needs Improvement`
+- **Zero-Denominator & Evidence Rules**:
+  - Categories with zero applicable JD requirements are marked `applicable: false` (never granted automatic 100% credit), and their base weights are redistributed proportionally across applicable categories so effective weights normalize to 100.
+  - Missing optional sections (`personal_information`, `certifications`, `achievements`, `publications`, `languages`, `interests`) never penalize structure; only the 4 core groups (Summary/Objective, Skills, Experience/Projects, Education) are checked.
+  - `not_verified` qualification requirements receive 0 automatic credit due to insufficient explicit evidence, rather than assuming the candidate lacks the qualification.
+  - Contact/readability checks look only for identifiable email/phone signals, extractable character/section counts, and 1–4 page count (no visual PDF layout inspection is claimed).
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "ATS-style score calculated successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "overall_score": 88.46,
+    "score_label": "Excellent",
+    "score_thresholds": {
+      "Excellent": "85.0 - 100.0",
+      "Good": "70.0 - 84.99",
+      "Fair": "50.0 - 69.99",
+      "Needs Improvement": "0.0 - 49.99"
+    },
+    "components": [
+      {
+        "component": "required_technical_skills",
+        "label": "Required Technical Skills",
+        "base_weight": 40.0,
+        "effective_weight": 47.06,
+        "raw_percentage": 100.0,
+        "weighted_score": 47.06,
+        "applicable": true,
+        "explanation": "Matched 3 of 3 required technical skills (100.0%)."
+      }
+    ],
+    "matched_requirements": ["Python (required technical skill)"],
+    "missing_requirements": [],
+    "unverified_requirements": [],
+    "strengths": ["Matched all required technical skills listed in the job description."],
+    "improvement_recommendations": [],
+    "score_explanation": "Overall ATS-style score is 88.46/100 (Excellent)...",
+    "disclaimer": "This score is a transparent, project-specific deterministic evaluation..."
+  }
+}
+```
+
 ---
 
 ## License
