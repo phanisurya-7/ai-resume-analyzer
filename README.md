@@ -573,6 +573,89 @@ npm run dev
 }
 ```
 
+### 11. Tailor Resume Content
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/tailor`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Request Body (`application/json`)**:
+  ```json
+  {
+    "job_description_text": "Required Skills: Python, FastAPI, Docker\nPreferred Skills: PostgreSQL"
+  }
+  ```
+- **Tailoring Rules**:
+  - **Professional Summary**: Highlights verified JD-aligned resume skills without inventing years, roles, or metrics.
+  - **Skills**: Prioritizes existing JD-matched skills (`required` → `preferred` → remaining existing skills); missing JD skills are listed separately in `excluded_missing_jd_skills` and never added.
+  - **Work Experience & Projects**: Prioritizes relevant entries/bullets/projects and rewrites passive openings (e.g., `"Responsible for developing..."` → `"Developed..."`, `"Helped with..."` → `"Contributed to..."`) while keeping all original facts and technologies intact.
+  - **Education & Certifications**: Preserved verbatim without inference.
+- **Anti-Fabrication Safeguards**:
+  - Every section records `source_sections`, `status` (`rewritten`, `retained`, or `insufficient_evidence`), `change_explanation`, and `requires_user_review: true` (`review_status: "pending_user_review"`).
+  - Never overwrites the uploaded PDF, never persists tailored output, and never fabricates missing skills, qualifications, or numerical outcomes.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume tailored successfully for target job description",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "review_required": true,
+    "review_status": "pending_user_review",
+    "summary": {
+      "original_text": "Software developer.",
+      "tailored_text": "Software developer. Verified job-aligned capabilities include Python, FastAPI.",
+      "status": "rewritten",
+      "source_sections": ["professional_summary", "technical_skills"],
+      "change_explanation": "Appended verified job-matching skills from the candidate's resume without adding unverified claims or years.",
+      "requires_user_review": true
+    },
+    "skills": {
+      "prioritized_technical_skills": [
+        {
+          "name": "Python",
+          "category": "programming_languages",
+          "is_jd_match": true,
+          "requirement_level": "required",
+          "source_sections": ["technical_skills"]
+        }
+      ],
+      "prioritized_soft_skills": [],
+      "excluded_missing_jd_skills": ["Docker"],
+      "status": "rewritten",
+      "source_sections": ["technical_skills"],
+      "change_explanation": "Prioritized existing resume skills that match job requirements while keeping missing JD skills excluded.",
+      "requires_user_review": true
+    },
+    "experience_status": "rewritten",
+    "experience_entries": [],
+    "projects_status": "retained",
+    "projects": [],
+    "education": {
+      "section_name": "education",
+      "original_content": "B.S. Computer Science (2021)",
+      "tailored_content": "B.S. Computer Science (2021)",
+      "status": "retained",
+      "source_section": "education",
+      "change_explanation": "Preserved original education details verbatim without inference.",
+      "requires_user_review": true
+    },
+    "certifications": {
+      "section_name": "certifications",
+      "original_content": null,
+      "tailored_content": null,
+      "status": "insufficient_evidence",
+      "source_section": null,
+      "change_explanation": "No certifications section detected in the resume; nothing inferred.",
+      "requires_user_review": true
+    },
+    "change_explanations": [],
+    "source_evidence_sections": ["professional_summary", "technical_skills", "education"],
+    "disclaimer": "This tailored draft was generated deterministically from verified resume evidence without adding missing job description skills or inventing metrics. User review is required before treating this content as final."
+  }
+}
+```
+
 ---
 
 ## License

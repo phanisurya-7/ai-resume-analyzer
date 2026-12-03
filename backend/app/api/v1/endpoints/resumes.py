@@ -33,6 +33,8 @@ from app.matching.schemas import ResumeMatchData, ResumeMatchRequest, ResumeMatc
 from app.recommendations.engine import generate_recommendations
 from app.recommendations.schemas import RecommendationsRequest, RecommendationsResponse
 from app.resume.analyzer import analyze_resume
+from app.tailoring.engine import tailor_resume
+from app.tailoring.schemas import TailoredResumeResponse, TailorResumeRequest
 from app.resume.pdf_extractor import PDFExtractionError, extract_text_from_pdf
 from app.resume.registry import ResumeMetadataRecord, resume_registry
 from app.resume.schemas import (
@@ -481,4 +483,47 @@ def generate_resume_recommendations(
         success=True,
         message="Resume recommendations generated successfully",
         data=recommendations_result,
+    )
+
+
+@router.post(
+    "/{resume_id}/tailor",
+    response_model=TailoredResumeResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Generate tailored resume content for a target job description",
+    description=(
+        "Reuses PDF extraction, resume analysis, JD parsing, and matching to create "
+        "a fact-preserving tailored resume draft without overwriting the original PDF, "
+        "fabricating missing skills, or persisting tailored content."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format, invalid JD input, or unextractable PDF."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during resume tailoring."},
+    },
+)
+def tailor_uploaded_resume(
+    payload: TailorResumeRequest,
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> TailoredResumeResponse:
+    """Create deterministic, fact-preserving tailored resume content for a target JD."""
+    extraction, resume_analysis, jd_analysis, match_result = _run_resume_jd_matching_pipeline(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+        job_description_text=payload.job_description_text,
+    )
+
+    tailored = tailor_resume(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+        matching_result=match_result,
+        extracted_text=extraction.raw_text,
+    )
+
+    return TailoredResumeResponse(
+        success=True,
+        message="Resume tailored successfully for target job description",
+        data=tailored,
     )
