@@ -24,9 +24,20 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
   const notificationsRef = useRef<HTMLDivElement>(null)
   const profileRef = useRef<HTMLDivElement>(null)
 
+  const isPreviewRoute =
+    location.pathname.startsWith('/resumes/') &&
+    location.pathname.endsWith('/preview')
+
   const currentNavItem = SIDEBAR_NAV_ITEMS.find(
     (item) => item.path === location.pathname,
   )
+
+  const headerTitle = isPreviewRoute
+    ? 'Tailored Resume Preview'
+    : (currentNavItem?.label ?? 'Overview')
+  const headerSubtitle = isPreviewRoute
+    ? 'Review and refine your tailored resume draft'
+    : (currentNavItem?.subtitle ?? 'Manage your career materials')
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -63,11 +74,11 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
             <span>Workspace</span>
             <ChevronRight className="h-3 w-3 shrink-0" />
             <span className="truncate font-medium text-ink">
-              {currentNavItem?.label ?? 'Overview'}
+              {headerTitle}
             </span>
           </div>
           <p className="hidden truncate text-xs text-ink-muted sm:block">
-            {currentNavItem?.subtitle ?? 'Manage your career materials'}
+            {headerSubtitle}
           </p>
         </div>
       </div>

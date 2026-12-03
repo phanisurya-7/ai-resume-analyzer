@@ -656,6 +656,17 @@ npm run dev
 }
 ```
 
+### 12. Tailored Resume Preview (Frontend)
+- **Route**: `/resumes/:resumeId/preview` (reached automatically after uploading & submitting on `/analyze`, or directly with manual job description entry)
+- **Capabilities**:
+  - Displays tailored resume content in a readable resume layout across Light, Dark, and System themes (`Professional Summary`, `Technical Skills`, `Soft Skills` if present, `Work Experience`, `Internships` if present, `Projects`, `Education`, `Certifications`), hiding empty sections automatically.
+  - Inline editing for summary, skills (add/edit/remove), experience/internship headers and bullets (add/edit/remove), projects (title, description, technologies, add/remove), education, and certifications.
+  - Side-by-side **Missing Job Description Skills** panel (never auto-added) and **Change Explanations & Provenance** panel showing original vs. tailored wording, source sections, and items requiring user verification.
+  - **Reset Changes** confirmation modal restoring the original Task 5.1 tailoring output, plus explicit **Confirm Review** action (`Pending User Review` by default).
+- **Current Limitations**:
+  - **Session-only edits**: Edits are stored in React state for the current preview session only and are **not permanently saved yet** (navigating away or refreshing discards unsaved edits).
+  - **PDF generation**: Not implemented yet — PDF export of the tailored resume is planned for **Task 5.3**.
+
 ---
 
 ## License

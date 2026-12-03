@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -11,12 +10,12 @@ import {
   ArrowRight,
   CheckCircle2,
   FileText,
-  Info,
   RotateCcw,
   ScanSearch,
   Trash2,
   UploadCloud,
 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import {
@@ -29,9 +28,10 @@ import {
 import { Input, Textarea } from '../components/ui/FormControls'
 import { Loading } from '../components/ui/Loading'
 import { PageHeader } from '../components/ui/PageHeader'
+import { extractApiErrorMessage, uploadResumePdf } from '../services/api'
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024 // 5 MB placeholder limit
-const MAX_JOB_DESCRIPTION_CHARS = 8000
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024 // 5 MB limit
+const MAX_JOB_DESCRIPTION_CHARS = 20000
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -40,8 +40,8 @@ function formatBytes(bytes: number): string {
 }
 
 export function AnalyzePage() {
+  const navigate = useNavigate()
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const submitTimerRef = useRef<number | null>(null)
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -54,19 +54,11 @@ export function AnalyzePage() {
   const [jobTitleError, setJobTitleError] = useState('')
   const [jobDescriptionError, setJobDescriptionError] = useState('')
 
-  const [isPreparing, setIsPreparing] = useState(false)
-  const [submissionNotice, setSubmissionNotice] = useState<string>('')
-
-  useEffect(() => {
-    return () => {
-      if (submitTimerRef.current !== null) {
-        window.clearTimeout(submitTimerRef.current)
-      }
-    }
-  }, [])
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string>('')
 
   const validateAndSetFile = (file: File | undefined) => {
-    setSubmissionNotice('')
+    setSubmitError('')
     if (!file) return
 
     const isPdf =
@@ -81,13 +73,17 @@ export function AnalyzePage() {
 
     if (file.size === 0) {
       setSelectedFile(null)
-      setFileError('The selected file is empty. Please choose a valid PDF resume.')
+      setFileError(
+        'The selected file is empty. Please choose a valid PDF resume.',
+      )
       return
     }
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
       setSelectedFile(null)
-      setFileError('File exceeds the 5 MB size limit. Please choose a smaller PDF.')
+      setFileError(
+        'File exceeds the 5 MB size limit. Please choose a smaller PDF.',
+      )
       return
     }
 
@@ -119,14 +115,10 @@ export function AnalyzePage() {
   const handleRemoveFile = () => {
     setSelectedFile(null)
     setFileError('')
-    setSubmissionNotice('')
+    setSubmitError('')
   }
 
   const handleClearForm = () => {
-    if (submitTimerRef.current !== null) {
-      window.clearTimeout(submitTimerRef.current)
-      submitTimerRef.current = null
-    }
     setSelectedFile(null)
     setFileError('')
     setJobTitle('')
@@ -134,14 +126,14 @@ export function AnalyzePage() {
     setJobDescription('')
     setJobTitleError('')
     setJobDescriptionError('')
-    setSubmissionNotice('')
-    setIsPreparing(false)
+    setSubmitError('')
+    setIsSubmitting(false)
   }
 
-  const handleAnalyzeSubmit = (event?: FormEvent<HTMLFormElement>) => {
+  const handleAnalyzeSubmit = async (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault()
     let hasError = false
-    setSubmissionNotice('')
+    setSubmitError('')
 
     if (!selectedFile) {
       setFileError('Please upload a PDF resume before continuing.')
@@ -166,27 +158,35 @@ export function AnalyzePage() {
       setJobDescriptionError('')
     }
 
-    if (hasError) return
+    if (hasError || !selectedFile) return
 
-    if (submitTimerRef.current !== null) {
-      window.clearTimeout(submitTimerRef.current)
-    }
-
-    setIsPreparing(true)
-    submitTimerRef.current = window.setTimeout(() => {
-      submitTimerRef.current = null
-      setIsPreparing(false)
-      setSubmissionNotice(
-        'Your resume and job description passed client validation. Backend document parsing and ATS analysis will run here once the analysis pipeline is connected.',
+    setIsSubmitting(true)
+    try {
+      const uploadResponse = await uploadResumePdf(selectedFile)
+      const resumeId = uploadResponse.data.resume_id
+      navigate(`/resumes/${resumeId}/preview`, {
+        state: {
+          jobDescriptionText: jobDescription,
+          jobTitle: jobTitle.trim(),
+          companyName: companyName.trim(),
+        },
+      })
+    } catch (err) {
+      const parsed = extractApiErrorMessage(
+        err,
+        'Failed to upload resume. Please try again.',
       )
-    }, 350)
+      setSubmitError(parsed.message)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Analyze Resume"
-        description="Upload your resume and add a target job description to prepare an ATS compatibility and skill-matching review."
+        description="Upload your resume and add a target job description to generate a tailored, evidence-based resume preview."
         actions={
           <Button
             variant="outline"
@@ -201,12 +201,17 @@ export function AnalyzePage() {
 
       {/* Two-Step Workspace */}
       <form
-        onSubmit={handleAnalyzeSubmit}
+        onSubmit={(e) => {
+          void handleAnalyzeSubmit(e)
+        }}
         noValidate
         className="grid gap-6 lg:grid-cols-12"
       >
         {/* Step 1: Resume Upload */}
-        <Card padding="lg" className="lg:col-span-5 flex flex-col justify-between">
+        <Card
+          padding="lg"
+          className="flex flex-col justify-between lg:col-span-5"
+        >
           <div>
             <CardHeader>
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -338,7 +343,7 @@ export function AnalyzePage() {
                 onChange={(e) => {
                   setJobTitle(e.target.value)
                   if (jobTitleError) setJobTitleError('')
-                  setSubmissionNotice('')
+                  setSubmitError('')
                 }}
               />
 
@@ -349,7 +354,7 @@ export function AnalyzePage() {
                 value={companyName}
                 onChange={(e) => {
                   setCompanyName(e.target.value)
-                  setSubmissionNotice('')
+                  setSubmitError('')
                 }}
               />
             </div>
@@ -366,17 +371,17 @@ export function AnalyzePage() {
               onChange={(e) => {
                 setJobDescription(e.target.value)
                 if (jobDescriptionError) setJobDescriptionError('')
-                setSubmissionNotice('')
+                setSubmitError('')
               }}
             />
 
-            {submissionNotice && (
+            {submitError && (
               <div
-                role="status"
-                className="flex items-start gap-2.5 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3.5 text-xs leading-relaxed text-ink"
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-error/30 bg-error-soft px-4 py-3.5 text-xs leading-relaxed text-error"
               >
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
-                <span>{submissionNotice}</span>
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{submitError}</span>
               </div>
             )}
 
@@ -394,17 +399,22 @@ export function AnalyzePage() {
                 type="submit"
                 variant="primary"
                 size="md"
-                isLoading={isPreparing}
+                isLoading={isSubmitting}
                 leftIcon={<ScanSearch className="h-4 w-4" />}
                 rightIcon={<ArrowRight className="h-4 w-4" />}
               >
-                {isPreparing ? 'Validating...' : 'Analyze Resume'}
+                {isSubmitting
+                  ? 'Uploading Resume...'
+                  : 'Generate Tailored Preview'}
               </Button>
             </div>
 
-            {isPreparing && (
+            {isSubmitting && (
               <div className="rounded-xl border border-line bg-canvas p-3">
-                <Loading size="sm" label="Checking resume and job details..." />
+                <Loading
+                  size="sm"
+                  label="Uploading PDF and preparing tailored preview..."
+                />
               </div>
             )}
           </CardContent>

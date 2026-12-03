@@ -6,6 +6,7 @@ import { HistoryPage } from './pages/HistoryPage'
 import { LandingPage } from './pages/LandingPage'
 import { ResumesPage } from './pages/ResumesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { TailoredResumePreviewPage } from './pages/TailoredResumePreviewPage'
 
 export function App() {
   return (
@@ -16,6 +17,10 @@ export function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/analyze" element={<AnalyzePage />} />
         <Route path="/resumes" element={<ResumesPage />} />
+        <Route
+          path="/resumes/:resumeId/preview"
+          element={<TailoredResumePreviewPage />}
+        />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
