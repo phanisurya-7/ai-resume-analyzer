@@ -371,6 +371,80 @@ npm run dev
 }
 ```
 
+### 8. Match Resume Against Job Description
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/match`
+- **Path Parameters**:
+  - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
+- **Request Body (`application/json`)**:
+  ```json
+  {
+    "job_description_text": "Required Qualifications\n• Python, FastAPI, Docker\nPreferred Qualifications\n• AWS preferred"
+  }
+  ```
+- **Matching Formulas** (returns `null` when a denominator is `0`, never `100%`):
+  - `required_technical_match_percentage = round(matched_required_technical_skills / total_required_technical_skills * 100, 2)`
+  - `preferred_technical_match_percentage = round(matched_preferred_technical_skills / total_preferred_technical_skills * 100, 2)`
+  - `overall_skill_match_percentage = round(total_matched_skills / total_jd_skills * 100, 2)`
+- **Meaning of `not_verified`**:
+  - Used for education, certification, and experience requirements whenever the resume lacks explicit supporting evidence (e.g., missing section, ambiguous multi-role durations, or unstated field/certification details), rather than assuming the requirement is either satisfied or absent.
+- **Limitations**:
+  - Skill matching compares only explicitly extracted canonical skills (not an ATS score).
+  - Job descriptions and match results are processed in memory and not persisted.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Resume matched against job description successfully",
+  "data": {
+    "resume_id": "generated-uuid",
+    "filename": "my_resume.pdf",
+    "matched_skills": [
+      {
+        "name": "Python",
+        "category": "programming_languages",
+        "requirement_level": "required",
+        "skill_type": "technical",
+        "resume_evidence_sections": ["technical_skills", "work_experience"]
+      }
+    ],
+    "missing_skills": [
+      {
+        "name": "Docker",
+        "category": "tools",
+        "requirement_level": "required",
+        "skill_type": "technical"
+      }
+    ],
+    "qualification_comparisons": [
+      {
+        "qualification_type": "education",
+        "requirement_text": "Bachelor's degree in Computer Science",
+        "status": "matched",
+        "is_preferred": false,
+        "evidence_section": "education",
+        "evidence_excerpt": "B.S. in Computer Science (2020)",
+        "reason": "Resume education section explicitly satisfies degree criteria."
+      }
+    ],
+    "metrics": {
+      "total_required_technical_skills": 2,
+      "matched_required_technical_skills": 1,
+      "total_preferred_technical_skills": 1,
+      "matched_preferred_technical_skills": 0,
+      "total_required_soft_skills": 0,
+      "matched_required_soft_skills": 0,
+      "total_preferred_soft_skills": 0,
+      "matched_preferred_soft_skills": 0,
+      "required_technical_match_percentage": 50.0,
+      "preferred_technical_match_percentage": 0.0,
+      "overall_skill_match_percentage": 33.33
+    },
+    "overall_skill_match_percentage": 33.33
+  }
+}
+```
+
 ---
 
 ## License

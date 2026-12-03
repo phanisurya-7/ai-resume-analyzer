@@ -21,6 +21,12 @@ from fastapi import (
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.job_description.parser import (
+    JobDescriptionValidationError,
+    analyze_job_description,
+)
+from app.matching.matcher import match_resume_to_job
+from app.matching.schemas import ResumeMatchRequest, ResumeMatchResponse
 from app.resume.analyzer import analyze_resume
 from app.resume.pdf_extractor import PDFExtractionError, extract_text_from_pdf
 from app.resume.registry import ResumeMetadataRecord, resume_registry
@@ -301,4 +307,59 @@ def analyze_uploaded_resume(
         success=True,
         message="Resume analyzed successfully",
         data=analysis,
+    )
+
+
+@router.post(
+    "/{resume_id}/match",
+    response_model=ResumeMatchResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Match an uploaded PDF resume against a job description",
+    description=(
+        "Resolves and analyzes a stored PDF resume by UUID, parses the supplied "
+        "job description text deterministically, and returns structured skill and "
+        "qualification matching results without AI or database persistence."
+    ),
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Invalid, encrypted, or corrupted PDF document."},
+        404: {"model": ErrorDetailResponse, "description": "Resume ID or stored PDF file not found."},
+        422: {"model": ErrorDetailResponse, "description": "Invalid resume ID format, invalid JD input, or unextractable PDF."},
+        500: {"model": ErrorDetailResponse, "description": "Unexpected server error during matching."},
+    },
+)
+def match_uploaded_resume_to_job(
+    payload: ResumeMatchRequest,
+    resume_id: UUID = ApiPath(..., description="UUID of the previously uploaded resume."),
+    upload_dir: Path = Depends(get_upload_dir),
+) -> ResumeMatchResponse:
+    """Compare an analyzed stored resume against parsed job description requirements."""
+    resume_id_str, record, extraction = _resolve_and_extract_resume(
+        resume_id=resume_id,
+        upload_dir=upload_dir,
+    )
+
+    resume_analysis = analyze_resume(
+        resume_id=resume_id_str,
+        extracted_text=extraction.raw_text,
+        filename=record.filename,
+        page_count=extraction.metadata.page_count,
+    )
+
+    try:
+        jd_analysis = analyze_job_description(payload.job_description_text)
+    except JobDescriptionValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    match_result = match_resume_to_job(
+        resume_analysis=resume_analysis,
+        job_description_analysis=jd_analysis,
+    )
+
+    return ResumeMatchResponse(
+        success=True,
+        message="Resume matched against job description successfully",
+        data=match_result,
     )
