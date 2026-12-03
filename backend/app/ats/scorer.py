@@ -1,9 +1,9 @@
 """Deterministic, explainable ATS-style scoring engine."""
 
-import re
 from dataclasses import dataclass
 
 from app.ats.schemas import ATSComponentScore, ATSScoreData, ScoreLabel
+from app.core.text_utils import EMAIL_RE, PHONE_RE
 from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.schemas import ResumeMatchData
 from app.resume.schemas import ResumeAnalysisData
@@ -41,9 +41,6 @@ _OPTIONAL_SECTIONS: tuple[str, ...] = (
     "languages",
     "interests",
 )
-
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 
 _ATS_DISCLAIMER = (
     "This score is a transparent, project-specific deterministic evaluation based on "
@@ -183,8 +180,8 @@ def _evaluate_contact_and_readability(
         section.content for section in resume_analysis.detected_sections
     )
 
-    has_email = bool(_EMAIL_RE.search(searchable_text))
-    has_phone = bool(_PHONE_RE.search(searchable_text))
+    has_email = bool(EMAIL_RE.search(searchable_text))
+    has_phone = bool(PHONE_RE.search(searchable_text))
     metrics = resume_analysis.document_metrics
     has_readable_text = metrics.character_count >= 200 and metrics.total_detected_sections >= 1
     has_reasonable_pages = 1 <= metrics.page_count <= 4

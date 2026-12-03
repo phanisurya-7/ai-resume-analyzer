@@ -1,8 +1,12 @@
 """Pydantic validation schemas for tailored resume PDF generation."""
 
-import re
-
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
+
+from app.core.text_utils import (
+    clean_multiline,
+    clean_single_line,
+    deduplicate_pipe_segments,
+)
 
 MAX_CANDIDATE_NAME_LENGTH = 150
 MAX_CONTACT_ITEMS = 10
@@ -25,33 +29,13 @@ MAX_ADDITIONAL_HEADING_LENGTH = 120
 MAX_ADDITIONAL_CONTENT_LENGTH = 5000
 MAX_TOTAL_PAYLOAD_CHARS = 60000
 
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-def _clean_single_line(value: str) -> str:
-    """Strip unsafe control characters and normalize single-line whitespace."""
-    cleaned = _CONTROL_CHARS_RE.sub("", value)
-    return " ".join(cleaned.split()).strip()
-
-
-def _clean_multiline(value: str) -> str:
-    """Strip unsafe control characters while preserving meaningful line breaks."""
-    cleaned = _CONTROL_CHARS_RE.sub("", value)
-    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [" ".join(line.split()) for line in cleaned.split("\n")]
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    return "\n".join(lines).strip()
-
 
 def _normalize_string_list(values: list[str], *, max_item_len: int, field_label: str) -> list[str]:
     """Clean, validate, and deduplicate a list of string entries while preserving order."""
     normalized: list[str] = []
     seen_lower: set[str] = set()
     for raw in values:
-        item = _clean_single_line(raw)
+        item = clean_single_line(raw)
         if not item:
             continue
         if len(item) > max_item_len:
@@ -74,27 +58,14 @@ class PdfExperienceEntryInput(BaseModel):
     @field_validator("header")
     @classmethod
     def validate_header(cls, value: str) -> str:
-        cleaned = _clean_single_line(value)
-        if "|" not in cleaned:
-            return cleaned
-        parts: list[str] = []
-        seen: set[str] = set()
-        for raw_part in cleaned.split("|"):
-            part = raw_part.strip()
-            if not part:
-                continue
-            key = part.lower()
-            if key not in seen:
-                seen.add(key)
-                parts.append(part)
-        return " | ".join(parts)
+        return deduplicate_pipe_segments(value)
 
     @field_validator("bullets")
     @classmethod
     def validate_bullets(cls, values: list[str]) -> list[str]:
         cleaned: list[str] = []
         for raw in values:
-            item = _clean_single_line(raw)
+            item = clean_single_line(raw)
             if not item:
                 continue
             if len(item) > MAX_BULLET_LENGTH:
@@ -117,12 +88,12 @@ class PdfProjectInput(BaseModel):
     @field_validator("title")
     @classmethod
     def validate_title(cls, value: str) -> str:
-        return _clean_single_line(value)
+        return clean_single_line(value)
 
     @field_validator("description")
     @classmethod
     def validate_description(cls, value: str) -> str:
-        return _clean_multiline(value)
+        return clean_multiline(value)
 
     @field_validator("technologies")
     @classmethod
@@ -145,7 +116,7 @@ class PdfAdditionalSectionInput(BaseModel):
     @field_validator("heading")
     @classmethod
     def validate_heading(cls, value: str) -> str:
-        cleaned = _clean_single_line(value)
+        cleaned = clean_single_line(value)
         if not cleaned:
             raise ValueError("Additional section heading cannot be blank.")
         return cleaned
@@ -153,7 +124,7 @@ class PdfAdditionalSectionInput(BaseModel):
     @field_validator("content")
     @classmethod
     def validate_content(cls, value: str) -> str:
-        cleaned = _clean_multiline(value)
+        cleaned = clean_multiline(value)
         if not cleaned:
             raise ValueError("Additional section content cannot be blank.")
         return cleaned
@@ -225,7 +196,7 @@ class TailoredResumePdfExportRequest(BaseModel):
     def validate_candidate_name(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return _clean_single_line(value)
+        return clean_single_line(value)
 
     @field_validator("contact_info")
     @classmethod
@@ -243,7 +214,7 @@ class TailoredResumePdfExportRequest(BaseModel):
     def validate_multiline_text(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        cleaned = _clean_multiline(value)
+        cleaned = clean_multiline(value)
         return cleaned or None
 
     @field_validator("technical_skills", "soft_skills")

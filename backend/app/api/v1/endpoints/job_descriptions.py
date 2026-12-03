@@ -3,8 +3,8 @@
 import logging
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel
 
+from app.api.v1.schemas import ErrorDetailResponse
 from app.job_description.parser import (
     JobDescriptionValidationError,
     analyze_job_description,
@@ -17,12 +17,6 @@ from app.job_description.schemas import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-class ErrorDetailResponse(BaseModel):
-    """Standard FastAPI error payload."""
-
-    detail: str
 
 
 @router.post(

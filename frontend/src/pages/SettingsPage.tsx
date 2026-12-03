@@ -109,8 +109,7 @@ export function SettingsPage() {
                 </p>
               ) : (
                 <p className="text-xs text-ink-muted">
-                  Account-level synchronization will be available once user
-                  profiles are enabled.
+                  Preferences apply to your current local workspace session.
                 </p>
               )}
 

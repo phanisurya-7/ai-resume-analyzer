@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from app.ats.schemas import ATSScoreData
+from app.core.text_utils import EMAIL_RE, PHONE_RE, extract_bullet_body
 from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.schemas import ResumeMatchData
 from app.recommendations.schemas import (
@@ -22,10 +23,6 @@ _REQUIRED_STRUCTURE_GROUPS: tuple[tuple[str, tuple[str, ...], RecommendationPrio
     ("Education", ("education",), "medium"),
 )
 
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
-
-_BULLET_LINE_RE = re.compile(r"^(?:[•●▪◦‣∙·\-*]|\d+[.)])\s+(.+)$")
 _WEAK_BULLET_PREFIX_RE = re.compile(
     r"^(?:responsible\s+for|helped\s+(?:with|to)?|assisted\s+(?:with|in|on)?|"
     r"worked\s+on|tasked\s+with|duties\s+included|involved\s+in|handled)\b",
@@ -189,7 +186,7 @@ def _add_contact_and_readability_recommendations(
         sec.content for sec in resume_analysis.detected_sections
     )
 
-    if not _EMAIL_RE.search(searchable_text):
+    if not EMAIL_RE.search(searchable_text):
         drafts.append(
             _DraftRecommendation(
                 category="contact_and_readability",
@@ -207,7 +204,7 @@ def _add_contact_and_readability_recommendations(
             )
         )
 
-    if not _PHONE_RE.search(searchable_text):
+    if not PHONE_RE.search(searchable_text):
         drafts.append(
             _DraftRecommendation(
                 category="contact_and_readability",
@@ -279,11 +276,9 @@ def _add_content_clarity_recommendations(
         if section.section_name not in _BULLET_SECTIONS:
             continue
         for line in section.content.splitlines():
-            match = _BULLET_LINE_RE.match(line.strip())
-            if match:
-                bullet_body = match.group(1).strip()
-                if bullet_body:
-                    all_bullets.append((section.section_name, bullet_body))
+            bullet_body = extract_bullet_body(line)
+            if bullet_body:
+                all_bullets.append((section.section_name, bullet_body))
 
     if not all_bullets:
         return

@@ -51,17 +51,16 @@ import type {
   ReviewStatus,
   TailoredResumeData,
 } from '../types/tailoring'
+import { isValidUuid, triggerBlobDownload } from '../utils/fileDownload'
 import {
   buildPdfExportPayload,
   createDraftFromSavedVersion,
   createEditableDraft,
   hasDraftEdits,
+  hasRenderableExportContent,
   hasSavedDraftEdits,
   type EditableTailoredResume,
 } from '../utils/tailoringPreviewState'
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export function TailoredResumePreviewPage() {
   const { resumeId = '' } = useParams<{ resumeId: string }>()
@@ -94,8 +93,8 @@ export function TailoredResumePreviewPage() {
       : null,
   )
 
-  const isResumeIdValid = UUID_RE.test(resumeId)
-  const isVersionIdValid = !versionIdParam || UUID_RE.test(versionIdParam)
+  const isResumeIdValid = isValidUuid(resumeId)
+  const isVersionIdValid = !versionIdParam || isValidUuid(versionIdParam)
 
   const [isLoading, setIsLoading] = useState<boolean>(
     Boolean(
@@ -125,46 +124,48 @@ export function TailoredResumePreviewPage() {
   } | null>(null)
 
   const runTailorRequest = useCallback(
-    async (
+    (
       targetId: string,
       jobDescriptionText: string,
       isStillMounted: () => boolean = () => true,
     ) => {
-      try {
-        const response = await tailorResumeById(targetId, jobDescriptionText)
-        if (!isStillMounted()) return
-        if (
-          !response?.success ||
-          !response?.data?.summary ||
-          !response?.data?.skills
-        ) {
-          throw new Error('Received an unexpected tailoring response format.')
-        }
-        setErrorState(null)
-        setLoadedSavedVersion(null)
-        setOriginalTailoring(response.data)
-        setDraft(createEditableDraft(response.data))
-        if (typeof calculateResumeAtsScore === 'function') {
-          void calculateResumeAtsScore(targetId, jobDescriptionText)
-            .then((score) => {
-              if (isStillMounted() && score !== null) {
-                setAtsScore(score)
-              }
-            })
-            .catch(() => undefined)
-        }
-      } catch (err) {
-        if (!isStillMounted()) return
-        const parsed = extractApiErrorMessage(
-          err,
-          'Unable to generate tailored resume preview.',
-        )
-        setErrorState(parsed)
-      } finally {
-        if (isStillMounted()) {
-          setIsLoading(false)
-        }
-      }
+      return tailorResumeById(targetId, jobDescriptionText)
+        .then((response) => {
+          if (!isStillMounted()) return
+          if (
+            !response?.success ||
+            !response?.data?.summary ||
+            !response?.data?.skills
+          ) {
+            throw new Error('Received an unexpected tailoring response format.')
+          }
+          setErrorState(null)
+          setLoadedSavedVersion(null)
+          setOriginalTailoring(response.data)
+          setDraft(createEditableDraft(response.data))
+          if (typeof calculateResumeAtsScore === 'function') {
+            void calculateResumeAtsScore(targetId, jobDescriptionText)
+              .then((score) => {
+                if (isStillMounted() && score !== null) {
+                  setAtsScore(score)
+                }
+              })
+              .catch(() => undefined)
+          }
+        })
+        .catch((err) => {
+          if (!isStillMounted()) return
+          const parsed = extractApiErrorMessage(
+            err,
+            'Unable to generate tailored resume preview.',
+          )
+          setErrorState(parsed)
+        })
+        .finally(() => {
+          if (isStillMounted()) {
+            setIsLoading(false)
+          }
+        })
     },
     [],
   )
@@ -233,46 +234,11 @@ export function TailoredResumePreviewPage() {
     }
 
     let active = true
-    tailorResumeById(resumeId, locationState?.jobDescriptionText ?? jdText)
-      .then((response) => {
-        if (!active) return
-        if (
-          !response?.success ||
-          !response?.data?.summary ||
-          !response?.data?.skills
-        ) {
-          throw new Error('Received an unexpected tailoring response format.')
-        }
-        setErrorState(null)
-        setLoadedSavedVersion(null)
-        setOriginalTailoring(response.data)
-        setDraft(createEditableDraft(response.data))
-        if (typeof calculateResumeAtsScore === 'function') {
-          void calculateResumeAtsScore(
-            resumeId,
-            locationState?.jobDescriptionText ?? jdText,
-          )
-            .then((score) => {
-              if (active && score !== null) {
-                setAtsScore(score)
-              }
-            })
-            .catch(() => undefined)
-        }
-      })
-      .catch((err) => {
-        if (!active) return
-        const parsed = extractApiErrorMessage(
-          err,
-          'Unable to generate tailored resume preview.',
-        )
-        setErrorState(parsed)
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoading(false)
-        }
-      })
+    void runTailorRequest(
+      resumeId,
+      locationState?.jobDescriptionText ?? jdText,
+      () => active,
+    )
 
     return () => {
       active = false
@@ -284,6 +250,7 @@ export function TailoredResumePreviewPage() {
     versionIdParam,
     locationState?.initialTailoring,
     locationState?.jobDescriptionText,
+    runTailorRequest,
   ])
 
   const effectiveErrorState = !isResumeIdValid
@@ -351,18 +318,7 @@ export function TailoredResumePreviewPage() {
     if (!draft || !isResumeIdValid || isExportingPdf) return
 
     const payload = buildPdfExportPayload(draft)
-    const hasRenderableContent = Boolean(
-      payload.summary ||
-        payload.technical_skills.length ||
-        payload.soft_skills.length ||
-        payload.work_experience.length ||
-        payload.internships.length ||
-        payload.projects.length ||
-        payload.education ||
-        payload.certifications,
-    )
-
-    if (!hasRenderableContent) {
+    if (!hasRenderableExportContent(payload)) {
       setExportError(
         'Cannot export an empty resume. Keep or add at least one populated section.',
       )
@@ -374,22 +330,11 @@ export function TailoredResumePreviewPage() {
 
     try {
       const pdfBlob = await exportTailoredResumePdf(resumeId, payload)
-      if (!(pdfBlob instanceof Blob) || pdfBlob.size === 0) {
-        throw new Error('Received an empty PDF document from the server.')
-      }
-
-      const objectUrl = URL.createObjectURL(pdfBlob)
-      try {
-        const anchor = document.createElement('a')
-        anchor.href = objectUrl
-        anchor.download = 'tailored_resume.pdf'
-        anchor.rel = 'noopener'
-        document.body.appendChild(anchor)
-        anchor.click()
-        document.body.removeChild(anchor)
-      } finally {
-        URL.revokeObjectURL(objectUrl)
-      }
+      triggerBlobDownload(
+        pdfBlob,
+        'tailored_resume.pdf',
+        'Received an empty PDF document from the server.',
+      )
     } catch (err) {
       const parsed = await extractBlobApiErrorMessage(
         err,
@@ -405,17 +350,7 @@ export function TailoredResumePreviewPage() {
     if (!draft || !isResumeIdValid || isSavingVersion) return
 
     const exportDraft = buildPdfExportPayload(draft)
-    const hasRenderableContent = Boolean(
-      exportDraft.summary ||
-        exportDraft.technical_skills.length ||
-        exportDraft.soft_skills.length ||
-        exportDraft.work_experience.length ||
-        exportDraft.internships.length ||
-        exportDraft.projects.length ||
-        exportDraft.education ||
-        exportDraft.certifications,
-    )
-    if (!hasRenderableContent) {
+    if (!hasRenderableExportContent(exportDraft)) {
       setSaveError(
         'Cannot save an empty resume version. Keep or add at least one populated section.',
       )

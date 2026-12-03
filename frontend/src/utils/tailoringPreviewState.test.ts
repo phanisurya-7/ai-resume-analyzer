@@ -9,6 +9,7 @@ import {
   createDraftFromSavedVersion,
   createEditableDraft,
   hasDraftEdits,
+  hasRenderableExportContent,
   hasSavedDraftEdits,
 } from './tailoringPreviewState'
 
@@ -398,5 +399,34 @@ describe('tailoringPreviewState utilities', () => {
       'Led database migrations',
     ])
     expect(diff.projectDiffs[0].status).toBe('unchanged')
+  })
+})
+
+describe('hasRenderableExportContent', () => {
+  it('returns false when every export section is empty and true if any section is populated', () => {
+    const emptyPayload = {
+      summary: null,
+      technical_skills: [],
+      soft_skills: [],
+      work_experience: [],
+      internships: [],
+      projects: [],
+      education: null,
+      certifications: null,
+    }
+
+    expect(hasRenderableExportContent(emptyPayload)).toBe(false)
+    expect(
+      hasRenderableExportContent({
+        ...emptyPayload,
+        summary: 'Backend engineer',
+      }),
+    ).toBe(true)
+    expect(
+      hasRenderableExportContent({
+        ...emptyPayload,
+        technical_skills: ['Python'],
+      }),
+    ).toBe(true)
   })
 })

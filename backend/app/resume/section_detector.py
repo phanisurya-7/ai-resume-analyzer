@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from app.core.text_utils import BULLET_PREFIX_RE, EMAIL_RE, PHONE_RE
 from app.resume.schemas import DetectedSection, SectionDetectionResult
 
 CANONICAL_SECTIONS: tuple[str, ...] = (
@@ -148,15 +149,11 @@ _ALIAS_LOOKUP: dict[str, tuple[str, float]] = {
     for alias, confidence in aliases
 }
 
-_BULLET_LINE_RE = re.compile(r"^(?:[•●▪◦‣∙·\-*]|\d+[.)])\s+")
 _WRAPPER_PUNCTUATION_RE = re.compile(r"^[\s:|_\-—–\[\]()#*]+|[\s:|_\-—–\[\]()#*]+$")
 _SEPARATOR_NORM_RE = re.compile(r"[-_/]+")
 _AMPERSAND_RE = re.compile(r"\s*&\s*")
 _WHITESPACE_RE = re.compile(r"\s+")
 _INLINE_COLON_RE = re.compile(r"^([^:]{2,45}):\s+(.+)$")
-
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 _URL_RE = re.compile(r"(?:https?://|www\.|linkedin\.com/|github\.com/)", re.IGNORECASE)
 
 
@@ -189,7 +186,7 @@ def _match_heading_line(raw_line: str) -> _HeadingMatch | None:
         return None
 
     # Bullet items or numbered list items are section content, never section headings.
-    if _BULLET_LINE_RE.match(stripped):
+    if BULLET_PREFIX_RE.match(stripped):
         return None
 
     # Sentences ending in sentence punctuation are prose, not headings.
@@ -237,7 +234,7 @@ def _looks_like_personal_preamble(lines: list[str], has_following_sections: bool
 
     joined = "\n".join(non_empty)
     has_contact_signal = bool(
-        _EMAIL_RE.search(joined) or _PHONE_RE.search(joined) or _URL_RE.search(joined)
+        EMAIL_RE.search(joined) or PHONE_RE.search(joined) or _URL_RE.search(joined)
     )
     if not has_contact_signal:
         return False

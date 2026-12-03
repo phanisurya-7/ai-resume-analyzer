@@ -2,6 +2,11 @@
 
 import re
 
+from app.core.text_utils import (
+    extract_bullet_body,
+    is_bullet_line,
+    merge_pipe_segment,
+)
 from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.schemas import ResumeMatchData
 from app.resume.schemas import DetectedSection, ExtractedSkill, ResumeAnalysisData
@@ -18,7 +23,6 @@ from app.tailoring.schemas import (
     TailoringStatus,
 )
 
-_BULLET_PREFIX_RE = re.compile(r"^(?:[•●▪◦‣∙·\-*]|\d+[.)])\s+(.+)$")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 _GERUND_TO_PAST: dict[str, str] = {
@@ -333,16 +337,6 @@ def _looks_like_experience_prose(line: str) -> bool:
     return False
 
 
-def _merge_header_segment(existing: str | None, segment: str) -> str:
-    """Append a header segment only when it does not duplicate existing header parts."""
-    if not existing:
-        return segment
-    parts = [part.strip() for part in existing.split("|") if part.strip()]
-    if any(part.lower() == segment.lower() for part in parts):
-        return existing
-    return f"{existing} | {segment}"
-
-
 def _tailor_experience(
     resume_analysis: ResumeAnalysisData,
     jd_lookup: dict[str, str],
@@ -409,9 +403,9 @@ def _tailor_experience(
             if not stripped:
                 continue
 
-            bullet_match = _BULLET_PREFIX_RE.match(stripped)
-            if bullet_match:
-                append_bullet_text(bullet_match.group(1).strip())
+            bullet_body = extract_bullet_body(stripped)
+            if bullet_body is not None:
+                append_bullet_text(bullet_body)
             elif current_header is not None and _looks_like_experience_prose(stripped):
                 append_bullet_text(stripped)
             elif current_bullets:
@@ -419,7 +413,7 @@ def _tailor_experience(
                 current_bullets = []
                 current_header = stripped
             else:
-                current_header = _merge_header_segment(current_header, stripped)
+                current_header = merge_pipe_segment(current_header, stripped)
 
         flush_entry()
 
@@ -451,8 +445,8 @@ def _tailor_projects(
                 current_block = []
             continue
 
-        is_bullet = bool(_BULLET_PREFIX_RE.match(stripped))
-        if not is_bullet and current_block and any(_BULLET_PREFIX_RE.match(l) for l in current_block):
+        is_bullet = is_bullet_line(stripped)
+        if not is_bullet and current_block and any(is_bullet_line(l) for l in current_block):
             blocks.append(current_block)
             current_block = [stripped]
         else:
@@ -466,7 +460,8 @@ def _tailor_projects(
 
     for block in blocks:
         first_line = block[0]
-        if _BULLET_PREFIX_RE.match(first_line):
+        first_is_bullet = is_bullet_line(first_line)
+        if first_is_bullet:
             title = "Project"
             desc_lines = block
         else:
@@ -474,14 +469,14 @@ def _tailor_projects(
             desc_lines = block[1:] if len(block) > 1 else [first_line]
 
         original_block_text = "\n".join(block)
-        tailored_lines: list[str] = [] if _BULLET_PREFIX_RE.match(first_line) else [title]
+        tailored_lines: list[str] = [] if first_is_bullet else [title]
         block_changed = False
 
-        target_lines = desc_lines if len(block) > 1 or _BULLET_PREFIX_RE.match(first_line) else []
+        target_lines = desc_lines if len(block) > 1 or first_is_bullet else []
         for line in target_lines:
-            b_match = _BULLET_PREFIX_RE.match(line)
-            if b_match:
-                rewritten, changed, _ = _rewrite_bullet_safely(b_match.group(1).strip())
+            b_body = extract_bullet_body(line)
+            if b_body is not None:
+                rewritten, changed, _ = _rewrite_bullet_safely(b_body)
                 if changed:
                     block_changed = True
                 tailored_lines.append(f"• {rewritten}")

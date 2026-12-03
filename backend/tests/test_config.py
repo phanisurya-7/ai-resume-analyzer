@@ -25,9 +25,9 @@ def test_settings_defaults_load() -> None:
     assert pg_settings.DATABASE_URL.startswith("postgresql+psycopg://")
 
 
-def test_resume_module_placeholders_import() -> None:
-    """Verify resume module placeholder interfaces and schemas import cleanly."""
+def test_resume_module_exports_import() -> None:
+    """Verify core resume module interfaces and schemas import cleanly."""
     assert hasattr(pdf_extractor, "extract_text_from_pdf")
-    assert hasattr(validators, "validate_resume_upload")
+    assert hasattr(validators, "validate_and_store_resume")
     assert hasattr(schemas, "ResumeValidationResult")
     assert hasattr(schemas, "ResumeExtractionResult")

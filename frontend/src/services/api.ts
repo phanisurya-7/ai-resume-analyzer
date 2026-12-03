@@ -20,17 +20,6 @@ export const apiClient = axios.create({
   },
 })
 
-export interface HealthStatus {
-  status: string
-  application: string
-  version: string
-}
-
-export async function getHealthStatus(): Promise<HealthStatus> {
-  const response = await apiClient.get<HealthStatus>('/health')
-  return response.data
-}
-
 export async function uploadResumePdf(file: File): Promise<ResumeUploadResponse> {
   const formData = new FormData()
   formData.append('file', file)

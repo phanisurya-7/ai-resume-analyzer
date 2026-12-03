@@ -42,9 +42,7 @@ import type {
   ResumeVersionListData,
   ResumeVersionSummary,
 } from '../types/tailoring'
-
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+import { isValidUuid, triggerBlobDownload } from '../utils/fileDownload'
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso)
@@ -61,7 +59,7 @@ function formatTimestamp(iso: string): string {
 export function ResumeVersionsPage() {
   const { resumeId = '' } = useParams<{ resumeId: string }>()
   const navigate = useNavigate()
-  const isResumeIdValid = UUID_RE.test(resumeId)
+  const isResumeIdValid = isValidUuid(resumeId)
 
   const [listData, setListData] = useState<ResumeVersionListData | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(isResumeIdValid)
@@ -91,65 +89,63 @@ export function ResumeVersionsPage() {
     right: ResumeVersionDetailData
   } | null>(null)
 
+  const loadVersions = useCallback(
+    (
+      isStillMounted: () => boolean = () => true,
+      preserveCompareSelection = true,
+    ) => {
+      return listResumeVersions(resumeId)
+        .then((res) => {
+          if (!isStillMounted()) return
+          setErrorState(null)
+          setListData(res.data)
+          const versions = res.data.versions
+          if (versions.length >= 2) {
+            setLeftCompareId((prev) =>
+              preserveCompareSelection && versions.some((v) => v.id === prev)
+                ? prev
+                : versions[1].id,
+            )
+            setRightCompareId((prev) =>
+              preserveCompareSelection && versions.some((v) => v.id === prev)
+                ? prev
+                : versions[0].id,
+            )
+          } else {
+            setLeftCompareId('')
+            setRightCompareId('')
+            setComparisonPair(null)
+          }
+        })
+        .catch((err) => {
+          if (!isStillMounted()) return
+          setErrorState(
+            extractApiErrorMessage(err, 'Failed to load saved resume versions.'),
+          )
+        })
+        .finally(() => {
+          if (isStillMounted()) setIsLoading(false)
+        })
+    },
+    [resumeId],
+  )
+
   const fetchVersions = useCallback(() => {
     if (!isResumeIdValid) return
     setIsLoading(true)
     setErrorState(null)
-    listResumeVersions(resumeId)
-      .then((res) => {
-        setListData(res.data)
-        const versions = res.data.versions
-        if (versions.length >= 2) {
-          setLeftCompareId((prev) =>
-            versions.some((v) => v.id === prev) ? prev : versions[1].id,
-          )
-          setRightCompareId((prev) =>
-            versions.some((v) => v.id === prev) ? prev : versions[0].id,
-          )
-        } else {
-          setLeftCompareId('')
-          setRightCompareId('')
-          setComparisonPair(null)
-        }
-      })
-      .catch((err) => {
-        setErrorState(
-          extractApiErrorMessage(err, 'Failed to load saved resume versions.'),
-        )
-      })
-      .finally(() => {
-        setIsLoading(false)
-      })
-  }, [isResumeIdValid, resumeId])
+    void loadVersions()
+  }, [isResumeIdValid, loadVersions])
 
   useEffect(() => {
     if (!isResumeIdValid) return
     let active = true
-    listResumeVersions(resumeId)
-      .then((res) => {
-        if (!active) return
-        setErrorState(null)
-        setListData(res.data)
-        const versions = res.data.versions
-        if (versions.length >= 2) {
-          setLeftCompareId(versions[1].id)
-          setRightCompareId(versions[0].id)
-        }
-      })
-      .catch((err) => {
-        if (!active) return
-        setErrorState(
-          extractApiErrorMessage(err, 'Failed to load saved resume versions.'),
-        )
-      })
-      .finally(() => {
-        if (active) setIsLoading(false)
-      })
+    void loadVersions(() => active, false)
 
     return () => {
       active = false
     }
-  }, [isResumeIdValid, resumeId])
+  }, [isResumeIdValid, loadVersions])
 
   const effectiveError = !isResumeIdValid
     ? {
@@ -180,21 +176,11 @@ export function ResumeVersionsPage() {
     setDownloadingVersionId(version.id)
     try {
       const pdfBlob = await exportSavedVersionPdf(resumeId, version.id)
-      if (!(pdfBlob instanceof Blob) || pdfBlob.size === 0) {
-        throw new Error('Received an empty PDF document.')
-      }
-      const objectUrl = URL.createObjectURL(pdfBlob)
-      try {
-        const anchor = document.createElement('a')
-        anchor.href = objectUrl
-        anchor.download = `tailored_resume_v${version.version_number}.pdf`
-        anchor.rel = 'noopener'
-        document.body.appendChild(anchor)
-        anchor.click()
-        document.body.removeChild(anchor)
-      } finally {
-        URL.revokeObjectURL(objectUrl)
-      }
+      triggerBlobDownload(
+        pdfBlob,
+        `tailored_resume_v${version.version_number}.pdf`,
+        'Received an empty PDF document.',
+      )
     } catch (err) {
       const parsed = await extractBlobApiErrorMessage(
         err,

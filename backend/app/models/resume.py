@@ -1,6 +1,6 @@
 """SQLAlchemy ORM models for persistent resume documents and tailored versions."""
 
-from datetime import datetime, timezone
+from datetime import datetime
 import uuid
 
 from sqlalchemy import (
@@ -19,12 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base
-
-
-def _utc_now() -> datetime:
-    """Return timezone-aware current UTC timestamp."""
-    return datetime.now(timezone.utc)
+from app.db.base import Base, utc_now
 
 
 class ResumeDocument(Base):
@@ -58,13 +53,13 @@ class ResumeDocument(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=_utc_now,
+        default=utc_now,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=_utc_now,
-        onupdate=_utc_now,
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     versions: Mapped[list["ResumeVersion"]] = relationship(
@@ -114,13 +109,13 @@ class ResumeVersion(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=_utc_now,
+        default=utc_now,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=_utc_now,
-        onupdate=_utc_now,
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     resume_document: Mapped[ResumeDocument] = relationship(

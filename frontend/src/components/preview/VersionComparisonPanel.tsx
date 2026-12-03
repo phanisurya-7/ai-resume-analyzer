@@ -3,7 +3,7 @@ import type { ResumeVersionDetailData } from '../../types/tailoring'
 import {
   buildSavedVersionComparison,
   type DiffStatus,
-} from '../../utils/tailoringPreviewState'
+} from '../../utils/versionComparison'
 import { Badge } from '../ui/Badge'
 import {
   Card,

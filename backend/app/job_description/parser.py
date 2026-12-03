@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from app.core.text_utils import BULLET_PREFIX_RE
 from app.job_description.schemas import (
     MAX_JOB_DESCRIPTION_LENGTH,
     ExperienceRequirement,
@@ -106,7 +107,6 @@ _PREFERRED_SECTIONS = frozenset({"preferred_qualifications", "preferred_skills"}
 _NON_SKILL_SECTIONS = frozenset({"education", "certifications"})
 
 _HORIZONTAL_WS_RE = re.compile(r"[ \t\f\v]+")
-_BULLET_PREFIX_RE = re.compile(r"^(?:[•●▪◦‣∙·\-*]|\d+[.)])\s+")
 _WRAPPER_PUNCT_RE = re.compile(r"^[\s:|_\-—–\[\]()#*]+|[\s:|_\-—–\[\]()#*]+$")
 _SEPARATOR_RE = re.compile(r"[-_/]+")
 _AMPERSAND_RE = re.compile(r"\s*&\s*")
@@ -187,7 +187,7 @@ def _match_jd_heading(line: str) -> _JDHeadingMatch | None:
     stripped = line.strip()
     if not stripped:
         return None
-    if _BULLET_PREFIX_RE.match(stripped):
+    if BULLET_PREFIX_RE.match(stripped):
         return None
     if stripped.endswith((".", "!", "?")):
         return None
@@ -218,7 +218,7 @@ def _match_jd_heading(line: str) -> _JDHeadingMatch | None:
 
 
 def _strip_bullet(line: str) -> str:
-    return _BULLET_PREFIX_RE.sub("", line.strip()).strip()
+    return BULLET_PREFIX_RE.sub("", line.strip()).strip()
 
 
 def _detect_jd_sections(normalized_text: str) -> tuple[list[JobDescriptionSection], list[str]]:

@@ -9,7 +9,7 @@ import pymupdf
 from fastapi import UploadFile, status
 
 from app.core.config import settings
-from app.resume.schemas import ResumeValidationResult, UploadedResumeData
+from app.resume.schemas import UploadedResumeData
 
 logger = logging.getLogger(__name__)
 
@@ -202,16 +202,3 @@ async def validate_and_store_resume(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             "An unexpected error occurred while processing the uploaded resume.",
         ) from exc
-
-
-async def validate_resume_upload(file: UploadFile) -> ResumeValidationResult:
-    """Validate basic upload metadata without persisting the file."""
-    sanitized_name, extension = sanitize_filename(file.filename)
-    validate_file_extension(extension)
-    return ResumeValidationResult(
-        is_valid=True,
-        filename=sanitized_name,
-        file_extension=extension,
-        file_size_bytes=file.size or 0,
-        message="Metadata validation passed.",
-    )

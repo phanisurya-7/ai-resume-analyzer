@@ -1,9 +1,8 @@
-"""Temporary in-memory metadata registry for uploaded resumes.
+"""In-memory metadata lookup cache for uploaded resumes.
 
-IMPORTANT:
-This registry is a temporary Phase 3 mechanism to associate server-generated
-``resume_id`` UUIDs with stored files in ``UPLOAD_DIR``. It will be replaced
-with PostgreSQL / Supabase database persistence in a later phase.
+This registry provides fast process-local lookups associating ``resume_id`` UUIDs
+with stored PDF filenames in ``UPLOAD_DIR``. Persistent storage is backed by
+``ResumeDocument`` rows in the configured SQLite or PostgreSQL database.
 """
 
 from dataclasses import dataclass

@@ -1,6 +1,5 @@
 """Transactional persistence services for uploaded resumes and saved versions."""
 
-from datetime import datetime, timezone
 import logging
 from pathlib import Path
 from uuid import UUID
@@ -10,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.db.base import utc_now
 from app.models.resume import ResumeDocument, ResumeVersion
 from app.pdf_generation.schemas import TailoredResumePdfExportRequest
 from app.resume.schemas import UploadedResumeData
@@ -23,10 +23,6 @@ from app.versions.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _to_summary_item(version: ResumeVersion) -> ResumeVersionSummaryItem:
@@ -68,7 +64,7 @@ def persist_uploaded_resume_document(
 ) -> ResumeDocument:
     """Persist metadata for a newly uploaded PDF inside a database transaction."""
     try:
-        now = _utc_now()
+        now = utc_now()
         doc = ResumeDocument(
             id=UUID(stored_resume.resume_id),
             original_filename=stored_resume.filename,
@@ -154,7 +150,7 @@ def create_resume_version(
     try:
         doc = _get_document_or_404(db, resume_id, for_update=True)
         assigned_version = doc.next_version_number
-        now = _utc_now()
+        now = utc_now()
         doc.next_version_number = assigned_version + 1
         doc.updated_at = now
 
@@ -263,7 +259,7 @@ def update_resume_version(
         version.job_description_snapshot = payload.job_description_snapshot
         version.ats_score = payload.ats_score
         version.review_status = payload.review_status
-        version.updated_at = _utc_now()
+        version.updated_at = utc_now()
 
         db.commit()
         db.refresh(version)

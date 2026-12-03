@@ -1,7 +1,6 @@
 """ReportLab PDF generation service for edited tailored resume drafts."""
 
 from io import BytesIO
-import re
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -11,14 +10,13 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Flowable, HRFlowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
 
+from app.core.text_utils import extract_bullet_body
 from app.pdf_generation.schemas import (
     PdfAdditionalSectionInput,
     PdfExperienceEntryInput,
     PdfProjectInput,
     TailoredResumePdfExportRequest,
 )
-
-_BULLET_PREFIX_RE = re.compile(r"^(?:[•●▪◦‣∙·\-*]|\d+[.)])\s+(.+)$")
 
 _INK_DARK = colors.HexColor("#0F172A")
 _INK_BODY = colors.HexColor("#1E293B")
@@ -186,9 +184,8 @@ def _append_multiline_section(
     body_flowables: list[Flowable] = []
 
     for line in lines:
-        bullet_match = _BULLET_PREFIX_RE.match(line)
-        if bullet_match:
-            bullet_text = bullet_match.group(1).strip()
+        bullet_text = extract_bullet_body(line)
+        if bullet_text is not None:
             body_flowables.append(
                 Paragraph(
                     f"&bull; {_escape_paragraph_text(bullet_text)}",
@@ -290,11 +287,11 @@ def _append_projects_section(
                 stripped = line.strip()
                 if not stripped:
                     continue
-                bullet_match = _BULLET_PREFIX_RE.match(stripped)
-                if bullet_match:
+                bullet_text = extract_bullet_body(stripped)
+                if bullet_text is not None:
                     proj_flowables.append(
                         Paragraph(
-                            f"&bull; {_escape_paragraph_text(bullet_match.group(1).strip())}",
+                            f"&bull; {_escape_paragraph_text(bullet_text)}",
                             styles["BulletItemATS"],
                         )
                     )

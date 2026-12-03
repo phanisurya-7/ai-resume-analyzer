@@ -1,42 +1,18 @@
 """Pydantic schemas for persistent resume version CRUD and retrieval."""
 
 from datetime import datetime
-import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
+from app.core.text_utils import clean_optional_multiline, clean_optional_single_line
 from app.pdf_generation.schemas import TailoredResumePdfExportRequest
 
 MAX_JOB_TITLE_LENGTH = 200
 MAX_COMPANY_NAME_LENGTH = 200
 MAX_JD_SNAPSHOT_LENGTH = 20000
 
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
 ReviewStatusLiteral = Literal["pending_user_review", "approved_by_user"]
-
-
-def _clean_optional_single_line(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = _CONTROL_CHARS_RE.sub("", value)
-    normalized = " ".join(cleaned.split()).strip()
-    return normalized or None
-
-
-def _clean_optional_multiline(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = _CONTROL_CHARS_RE.sub("", value)
-    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [" ".join(line.split()) for line in cleaned.split("\n")]
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    joined = "\n".join(lines).strip()
-    return joined or None
 
 
 class _BaseVersionPayload(BaseModel):
@@ -62,12 +38,12 @@ class _BaseVersionPayload(BaseModel):
     @field_validator("job_title", "company_name")
     @classmethod
     def validate_short_metadata(cls, value: str | None) -> str | None:
-        return _clean_optional_single_line(value)
+        return clean_optional_single_line(value)
 
     @field_validator("job_description_snapshot")
     @classmethod
     def validate_jd_snapshot(cls, value: str | None) -> str | None:
-        return _clean_optional_multiline(value)
+        return clean_optional_multiline(value)
 
     @field_validator("ats_score", mode="before")
     @classmethod
