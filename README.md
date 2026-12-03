@@ -1,6 +1,20 @@
 # AI Resume Analyzer & Tailored Resume Generator
 
-A modular full-stack application for analyzing resumes against target job descriptions, identifying skill gaps, and generating tailored, ATS-ready resumes.
+A local-first, single-user full-stack web application for analyzing PDF resumes against target job descriptions, computing explainable ATS-style scores, generating fact-preserving tailored resume drafts, exporting ATS-friendly PDFs, and managing saved resume versions.
+
+**Repository:** `https://github.com/phanisurya-7/ai-resume-analyzer`
+
+---
+
+## Key Features
+
+- **Secure PDF Upload & Extraction**: Validates `.pdf` uploads (`%PDF-` signature, `5 MB` cap, corruption/encryption checks) and extracts structured text page-by-page using PyMuPDF.
+- **Deterministic Section & Skill Analysis**: Detects 14 canonical resume sections and extracts normalized technical and soft skills without external AI calls or fabrication.
+- **Job Description Parsing & Matching**: Classifies required vs. preferred technical/soft skills, responsibilities, and qualifications (`matched`, `missing`, `not_verified`).
+- **Explainable ATS-Style Scoring & Recommendations**: Transparent component-weighted scoring (`0–100`) with zero-denominator weight redistribution and actionable, non-fabricating recommendations.
+- **Fact-Preserving Tailoring & Editable Preview**: Highlights verified job-aligned skills, clarifies passive bullets, preserves original provenance, keeps missing JD skills isolated, and supports inline editing on `/resumes/:resumeId/preview`.
+- **ATS-Friendly PDF Generation**: Renders the user's current edited preview draft (or any saved version) into an A4 single-column PDF in memory via ReportLab.
+- **Persistent Version Management & Deterministic Comparison**: Saves sequential resume snapshots (`v1`, `v2`, ...) in SQLite (default) or PostgreSQL via SQLAlchemy + Alembic, with in-place updates, non-renumbered deletes, and deterministic diff comparisons on `/resumes/:resumeId/versions`.
 
 ---
 
@@ -11,82 +25,223 @@ A modular full-stack application for analyzing resumes against target job descri
 - **Tailwind CSS v4** (`@tailwindcss/vite`, Light / Dark / System themes)
 - **React Router** (`react-router-dom`)
 - **Axios** & **Lucide React**
+- **Vitest** + **Testing Library** + **oxlint**
 
 ### Backend
-- **Python** + **FastAPI**
-- **Pydantic** & **Pydantic Settings**
+- **Python 3.11+** (verified on Python 3.13) + **FastAPI** + **Uvicorn**
+- **Pydantic v2** & **Pydantic Settings**
 - **PyMuPDF** (`pymupdf`), **ReportLab** (`reportlab`), & **python-multipart**
-- **SQLAlchemy** + **Alembic** (`psycopg` driver, PostgreSQL / Supabase-compatible, plus local SQLite dev support)
+- **SQLAlchemy 2** + **Alembic** + **`psycopg[binary]`** (SQLite default, PostgreSQL-compatible)
+- **Pytest** + **httpx**
 
 ---
 
-## Project Structure
+## Architecture Overview
+
+The application runs as a decoupled client-server workspace with persistent database metadata (`ResumeDocument`, `ResumeVersion`) and private local file storage (`backend/storage/uploads/`):
 
 ```text
 ai-resume-analyzer/
-├── frontend/                  # React + Vite + TypeScript SPA
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── layout/        # MainLayout, Header, Sidebar, navigation
+│   │   │   ├── preview/       # ResumeDocumentPreview, MissingSkillsPanel, ChangeExplanationsPanel, VersionComparisonPanel
+│   │   │   └── ui/            # Reusable design system primitives
+│   │   ├── context/           # Theme context (Light / Dark / System)
+│   │   ├── pages/             # AnalyzePage, TailoredResumePreviewPage, ResumeVersionsPage, plus UI workspace pages
+│   │   ├── services/api.ts    # Shared Axios client & validation error parser
+│   │   ├── types/             # TypeScript API & version schemas
+│   │   └── utils/             # Draft state, export serialization, and deterministic diffs
+│   ├── .env.example
+│   └── package.json
 ├── backend/
+│   ├── alembic/               # Alembic environment & initial persistence migration (0001_resume_versions)
 │   ├── app/
-│   │   ├── api/v1/endpoints/  # Versioned REST endpoints (health, resumes)
-│   │   ├── core/              # Environment-based configuration
-│   │   ├── db/                # SQLAlchemy Base & session setup
-│   │   ├── resume/            # PDF validation, storage, and extraction modules
-│   │   └── main.py            # FastAPI application & CORS setup
-│   ├── storage/uploads/       # Private local upload directory (gitignored)
-│   ├── tests/                 # Pytest automated test suite
+│   │   ├── api/v1/endpoints/  # health, resumes (+ versions & PDF export), job_descriptions
+│   │   ├── ats/               # Explainable deterministic ATS-style scoring engine
+│   │   ├── core/              # Environment-driven Pydantic Settings
+│   │   ├── db/                # SQLAlchemy Base, engine builder, and session dependencies
+│   │   ├── job_description/   # Deterministic JD parser & schemas
+│   │   ├── matching/          # Resume-to-JD skill & qualification matcher
+│   │   ├── models/            # SQLAlchemy ResumeDocument & ResumeVersion models
+│   │   ├── pdf_generation/    # ReportLab A4 PDF generator & strict schemas
+│   │   ├── recommendations/   # Evidence-based improvement engine
+│   │   ├── resume/            # Upload validator, PyMuPDF extractor, section detector, skill extractor, analyzer
+│   │   ├── tailoring/         # Fact-preserving resume tailoring engine
+│   │   ├── versions/          # Persistent version CRUD services & schemas
+│   │   └── main.py            # FastAPI factory, hardened CORS, and safe 500 error handler
+│   ├── tests/                 # Automated Pytest suite
+│   ├── alembic.ini
+│   ├── .env.example
 │   └── requirements.txt
-└── docs/
-    └── architecture.md        # System & module architecture
+├── docs/
+│   └── architecture.md        # Detailed system architecture & Mermaid diagram
+├── CONTRIBUTING.md
+├── SECURITY.md
+├── LICENSE
+└── README.md
+```
+
+See [docs/architecture.md](docs/architecture.md) for detailed module responsibilities and request flows.
+
+---
+
+## Screenshots
+
+> Screenshots are not yet bundled in the repository. Planned portfolio previews:
+> - `[Placeholder: Analyze Workspace (/analyze)]`
+> - `[Placeholder: Editable Tailored Resume Preview & Provenance (/resumes/:resumeId/preview)]`
+> - `[Placeholder: Version History & Deterministic Diff Comparison (/resumes/:resumeId/versions)]`
+
+---
+
+## Prerequisites
+
+- **Python**: `3.11+` (tested on `3.13.1`)
+- **Node.js**: `20+` and **npm** `10+` (tested on Node `v24.18.0`, npm `11.16.0`)
+- **Git**
+- **PostgreSQL**: Optional (`14+`) if switching away from the default local SQLite database.
+
+---
+
+## Installation & Local Setup
+
+### Windows (PowerShell)
+
+1. **Clone the repository**:
+   ```powershell
+   git clone https://github.com/phanisurya-7/ai-resume-analyzer.git
+   cd ai-resume-analyzer
+   ```
+
+2. **Configure and initialize the backend**:
+   ```powershell
+   cd backend
+   Copy-Item .env.example .env
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   New-Item -ItemType Directory -Force -Path storage\uploads | Out-Null
+   alembic upgrade head
+   python -m uvicorn app.main:app --reload
+   ```
+
+3. **Configure and start the frontend** (in a new terminal):
+   ```powershell
+   cd frontend
+   Copy-Item .env.example .env
+   npm install
+   npm run dev
+   ```
+
+---
+
+### Linux / macOS (Bash / Zsh)
+
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/phanisurya-7/ai-resume-analyzer.git
+   cd ai-resume-analyzer
+   ```
+
+2. **Configure and initialize the backend**:
+   ```bash
+   cd backend
+   cp .env.example .env
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   mkdir -p storage/uploads
+   alembic upgrade head
+   python -m uvicorn app.main:app --reload
+   ```
+
+3. **Configure and start the frontend** (in a new terminal):
+   ```bash
+   cd frontend
+   cp .env.example .env
+   npm install
+   npm run dev
+   ```
+
+- Frontend URL: `http://localhost:5173`
+- Backend API URL: `http://127.0.0.1:8000` (localhost only by default)
+- Interactive API Docs (Swagger UI): `http://localhost:8000/docs` (also redirected from `/api/v1/docs`)
+- ReDoc UI: `http://localhost:8000/redoc`
+- OpenAPI Schema: `http://localhost:8000/api/v1/openapi.json`
+- Health Endpoint: `http://localhost:8000/api/v1/health`
+
+---
+
+## Environment Configuration
+
+### Backend (`backend/.env.example`)
+Copy [backend/.env.example](backend/.env.example) to `backend/.env`. Never commit `.env` files, databases, or API keys.
+
+| Variable | Default in `.env.example` | Description |
+| --- | --- | --- |
+| `APP_NAME` | `"AI Resume Analyzer"` | Application display name |
+| `APP_VERSION` | `"1.0.0"` | API semantic version |
+| `ENVIRONMENT` | `"development"` | Runtime environment label |
+| `DEBUG` | `false` | FastAPI debug flag (`false` by default; set `true` locally only when troubleshooting) |
+| `API_V1_PREFIX` | `"/api/v1"` | Versioned REST route prefix |
+| `FRONTEND_URL` | `"http://localhost:5173"` | Primary allowed frontend origin |
+| `CORS_ORIGINS` | `"http://localhost:5173,http://127.0.0.1:5173"` | Comma-separated allowed CORS origins |
+| `MAX_UPLOAD_SIZE` | `5242880` | Max resume PDF upload size (`5 MB`) |
+| `ALLOWED_FILE_EXTENSIONS` | `".pdf"` | Allowed uploaded extensions |
+| `UPLOAD_DIR` | `"storage/uploads"` | Private upload directory (auto-created at upload time) |
+| `DATABASE_URL` | `"sqlite:///./storage/ai_resume_analyzer.db"` | Database connection URL |
+| `AI_PROVIDER` | `"none"` | Optional placeholder (all core analysis runs deterministically without external AI) |
+
+#### SQLite Default Setup
+By default, `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"` stores resume metadata and saved versions in `backend/storage/ai_resume_analyzer.db` with zero external database setup. Running `alembic upgrade head` inside `backend/` creates the directory and schema automatically.
+
+#### Optional PostgreSQL Configuration
+To use PostgreSQL (or Supabase Postgres) instead of SQLite:
+1. Create an empty database (e.g., `ai_resume_analyzer`).
+2. Update `DATABASE_URL` in `backend/.env` using your own local/managed credentials (do **not** commit credentials):
+   ```env
+   DATABASE_URL="postgresql+psycopg://<username>:<password>@localhost:5432/ai_resume_analyzer"
+   ```
+3. Apply migrations from `backend/`:
+   ```bash
+   alembic upgrade head
+   ```
+
+#### Database Migrations (`Alembic`)
+From `backend/` (with `.venv` activated):
+- Apply latest migrations: `alembic upgrade head`
+- Check current revision: `alembic current`
+- From repository root: `backend\.venv\Scripts\alembic.exe -c backend/alembic.ini upgrade head` (Windows) or `backend/.venv/bin/alembic -c backend/alembic.ini upgrade head` (Linux/macOS).
+
+### Frontend (`frontend/.env.example`)
+Copy [frontend/.env.example](frontend/.env.example) to `frontend/.env`:
+```env
+VITE_API_BASE_URL=http://localhost:8000/api/v1
 ```
 
 ---
 
-## Environment Setup
+## Testing & Verification Commands
 
-1. **Backend environment file**:
-   ```bash
-   cp backend/.env.example backend/.env
-   ```
-2. **Frontend environment file**:
-   ```bash
-   cp frontend/.env.example frontend/.env
-   ```
-
-Never commit `.env` files, uploaded resumes, API keys, or credentials to Git.
-
----
-
-## Installation & Development Commands
-
-### Backend
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-- Swagger UI: `http://localhost:8000/docs` (also redirected from `/api/v1/docs`)
-- Health endpoint: `http://localhost:8000/api/v1/health`
-
-Run backend tests:
-```powershell
-cd backend
-pytest -v
+### Backend Tests (from `backend/` with `.venv` active)
+```bash
+python -m pytest -q
 ```
 
-### Frontend
-```powershell
-cd frontend
-npm install
-npm run dev
+### Frontend Lint, Tests & Production Build (from `frontend/`)
+```bash
+npm run lint
+npm run test
+npm run build
 ```
-- Frontend dev server: `http://localhost:5173`
-- Production build & lint: `npm run build` and `npm run lint`
 
 ---
 
 ## API Documentation
+
+Swagger UI is available at `http://localhost:8000/docs` and ReDoc at `http://localhost:8000/redoc` once the backend is running.
 
 ### 1. Health Check
 - **Endpoint**: `GET /api/v1/health`
@@ -100,14 +255,14 @@ npm run dev
   ```
 
 ### 2. Upload PDF Resume
-> **Development Notice:** Authentication is not implemented yet. This endpoint is currently intended for local development only and must be protected with authentication and rate limiting before any public deployment.
+> **Single-User Notice:** Designed for single-user, local-first use without built-in authentication. Publicly hosted instances must be placed behind external access controls and rate limiting (see [SECURITY.md](SECURITY.md)).
 
 - **Endpoint**: `POST /api/v1/resumes/upload`
 - **Request Format**: `multipart/form-data`
   - Field name: `file` (required)
 - **Supported File Type**: PDF only (`.pdf` extension, `%PDF-` magic signature, and structural validation via PyMuPDF)
 - **File Size Limit**: `5 MB` (`5242880` bytes by default via `MAX_UPLOAD_SIZE`)
-- **Storage Behavior**: Stored privately in `backend/storage/uploads/` using a server-generated UUID filename (`<uuid>.pdf`). Original filenames are sanitized and returned as metadata only; filesystem paths are never exposed.
+- **Storage Behavior**: Stored privately in `backend/storage/uploads/` using a server-generated UUID filename (`<uuid>.pdf`), and persisted in the `resume_documents` table when a database is configured. Original filenames are sanitized and returned as metadata only; filesystem paths are never exposed.
 
 #### Success Response (`201 Created`)
 ```json
@@ -134,12 +289,10 @@ npm run dev
 | `500 Internal Server Error` | Unexpected server error while processing the upload (partial files are cleaned up automatically) |
 
 ### 3. Extract Resume Text
-> **Temporary Registry Notice:** Uploaded resume metadata is currently held in a temporary in-memory registry (`backend/app/resume/registry.py`) to map `resume_id` to the stored UUID file. It will be replaced by PostgreSQL / Supabase persistence in a later phase.
-
 - **Endpoint**: `POST /api/v1/resumes/{resume_id}/extract`
 - **Path Parameters**:
   - `resume_id` (`UUID`, required) — identifier returned by `POST /api/v1/resumes/upload`
-- **Behavior**: Locates the stored PDF via the server-side registry, extracts text page-by-page using PyMuPDF, and normalizes excessive whitespace while preserving headings, bullets, technical terms, emails, phone numbers, and dates.
+- **Behavior**: Resolves the resume record from the in-memory lookup cache or persistent `resume_documents` database table, locates `<uuid>.pdf` on disk, extracts text page-by-page using PyMuPDF, and normalizes excessive whitespace while preserving headings, bullets, technical terms, emails, phone numbers, and dates. If a persisted resume record's temporary source PDF is missing from disk, a `404` clarifies that saved versions remain accessible.
 
 #### Success Response (`200 OK`)
 ```json
@@ -686,15 +839,9 @@ npm run dev
   - `ResumeVersion` (`resume_versions` table): Persists sequential snapshots (`version_number`, unique per `resume_document_id`), `job_title`, `company_name`, `job_description_snapshot`, `ats_score`, structured edited `tailored_content` (`JSONB` on PostgreSQL / `JSON` on SQLite), `review_status`, and timestamps.
   - Original uploaded PDF files are never modified; previously saved versions remain readable, editable, comparable, and exportable to PDF even if the temporary source PDF upload file is removed from disk. Generated PDF binaries are never permanently stored in the database.
 - **Database Setup & Alembic Migrations**:
-  1. Configure `DATABASE_URL` in `backend/.env` (see [backend/.env.example](backend/.env.example)):
-     - PostgreSQL (recommended for production/multi-process):
-       `DATABASE_URL="postgresql+psycopg://<username>:<password>@localhost:5432/ai_resume_analyzer"`
-     - Local single-user SQLite dev option:
-       `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"`
-  2. Run database migrations from the repo root (or `backend/`):
-     ```bash
-     backend\.venv\Scripts\alembic.exe -c backend/alembic.ini upgrade head
-     ```
+  1. SQLite is configured out of the box in [backend/.env.example](backend/.env.example): `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"`.
+  2. For PostgreSQL, replace `DATABASE_URL` in `backend/.env` with `postgresql+psycopg://<username>:<password>@localhost:5432/ai_resume_analyzer`.
+  3. Apply migrations from `backend/`: `alembic upgrade head`.
 - **Version Management API Endpoints**:
   - `POST /api/v1/resumes/{resume_id}/versions` — Save the current edited draft as the next sequential version (`v1`, `v2`, ...) inside a DB transaction.
   - `GET /api/v1/resumes/{resume_id}/versions` — List lightweight version summaries and `source_file_available` flag.
@@ -705,12 +852,27 @@ npm run dev
 - **Frontend Save, Edit, Delete, Compare & Export Workflows**:
   - **Save / Update**: Click **Save Version** on `/resumes/:resumeId/preview` to store the live draft, job title, company, JD snapshot, ATS score (when available), and review status without resetting your edits or auto-approving review. Opening a saved version loads `/resumes/:resumeId/preview?versionId=...` with **Update Version vN** (in-place update) and **Save as New Version**.
   - **Version History & Deterministic Diff**: Visit `/resumes/:resumeId/versions` to **View**, **Edit**, **Download PDF**, or **Delete** (with confirmation modal) saved versions, and select any two versions under **Compare Two Versions** for deterministic side-by-side diffs (Added / Removed / Modified / Unchanged across summary, technical & soft skills, experience, internships, projects, education, and certifications).
-- **Security & Deployment Limitations**:
-  - **No Authentication / Multi-User Authorization Yet**: Authentication and user ownership checks are not implemented yet. **UUIDs alone do not provide user authorization**; version and resume endpoints are intended for local development only and are **not production-ready for multi-user deployment** until authentication and per-user access controls are added.
-  - **Backup & Operations**: Ensure regular automated PostgreSQL backups (`pg_dump` / managed snapshots) alongside object/volume backups for `UPLOAD_DIR`, run `alembic upgrade head` during deployments before starting app workers, and never commit `.env` or database credentials.
 
 ---
 
-## License
+## Current Limitations
 
-Licensed under the [MIT License](LICENSE).
+- **Workspace Shell Pages**: The core end-to-end user flow runs through **Analyze Resume** (`/analyze`), **Tailored Resume Preview** (`/resumes/:resumeId/preview`), and **Version History** (`/resumes/:resumeId/versions`). The secondary sidebar routes (`/dashboard`, `/resumes`, `/history`, and `/settings`) currently provide UI layout shells and theme preferences rather than global database-backed workspace lists.
+- **Deterministic Matching Scope**: Parsing, skill extraction, ATS scoring, and tailoring are rule- and dictionary-based rather than LLM-driven semantic analysis, and PDF visual formatting is not parsed as layout critique.
+- **On-Demand PDFs**: Exported PDFs are streamed from memory and never stored permanently in the database or upload folder.
+
+---
+
+## Security Considerations
+
+- **Single-User, Local-First Model**: Built intentionally without login, user accounts, or multi-tenant authorization. UUIDs identify resources and do **not** act as user access controls.
+- **Sensitive Data Hygiene**: Resumes and databases contain personal information. Never commit `.env`, `*.db`/`*.sqlite*`, or `backend/storage/` files.
+- **Public Hosting Warning**: Do **not** expose the unauthenticated backend directly to the public internet. Public self-hosting requires external authentication (reverse-proxy auth or VPN), HTTPS, firewall isolation, and rate limiting. See [SECURITY.md](SECURITY.md) for full details and vulnerability reporting.
+
+---
+
+## Contributing & License
+
+- Contributions are welcome — please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- Security guidelines and reporting instructions are documented in [SECURITY.md](SECURITY.md).
+- Licensed under the [MIT License](LICENSE).

@@ -7,6 +7,9 @@
 # Python cache & artifacts
 __pycache__/
 *.py[cod]
+*.pyc
+*.pyo
+*.pyd
 *$py.class
 *.so
 .Python
@@ -58,6 +61,21 @@ pnpm-debug.log*
 *~
 .DS_Store
 Thumbs.db
+
+# Local databases & temporary database files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db.bak
 
 # Uploaded resumes, temporary storage, generated PDFs & temporary files
 backend/storage/

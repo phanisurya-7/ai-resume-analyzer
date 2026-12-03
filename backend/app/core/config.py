@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "AI Resume Analyzer"
     APP_VERSION: str = "1.0.0"
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
 
     # API configuration
     API_V1_PREFIX: str = "/api/v1"
@@ -38,8 +38,8 @@ class Settings(BaseSettings):
     ALLOWED_FILE_EXTENSIONS: Annotated[list[str], NoDecode] = [".pdf"]
     UPLOAD_DIR: str = "storage/uploads"
 
-    # Database configuration (populated via environment variables)
-    DATABASE_URL: str | None = None
+    # Database configuration (defaults to local SQLite; override with PostgreSQL via env)
+    DATABASE_URL: str | None = "sqlite:///./storage/ai_resume_analyzer.db"
 
     # Provider-independent AI configuration (configured in later phases)
     AI_PROVIDER: str = "none"

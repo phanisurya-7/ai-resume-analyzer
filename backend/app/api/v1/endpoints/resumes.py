@@ -1,8 +1,8 @@
-"""Resume upload, text extraction, and section detection endpoints.
+"""Resume upload, analysis, tailoring, PDF export, and version management endpoints.
 
-NOTE: Authentication is not implemented yet. These endpoints are intended for
-local development only and must be protected with authentication and rate limiting
-before any public deployment.
+NOTE: Single-user / local-use application without built-in authentication.
+Publicly hosted instances must be placed behind external access controls
+(e.g., reverse-proxy authentication, network isolation, and rate limiting).
 """
 
 import logging
@@ -197,7 +197,8 @@ def _run_resume_jd_matching_pipeline(
     description=(
         "Securely validates and stores a PDF resume using a server-generated UUID "
         "filename outside publicly served frontend assets. "
-        "Development-only endpoint (authentication will be added in a later phase)."
+        "Designed for single-user/local use without built-in authentication; "
+        "publicly hosted instances require external access controls."
     ),
     responses={
         400: {"model": ErrorDetailResponse, "description": "Invalid, empty, encrypted, or corrupted PDF content."},
@@ -737,8 +738,9 @@ def _try_enrich_header_from_source_pdf(
     summary="Save a new tailored resume version",
     description=(
         "Saves the user's current edited tailored resume draft as a sequential historical "
-        "version linked to the uploaded resume document. Development-only endpoint without "
-        "authentication; UUIDs do not grant multi-user authorization."
+        "version linked to the uploaded resume document. Designed for single-user/local use "
+        "without built-in authentication; publicly hosted instances require external access "
+        "controls, as UUIDs alone do not provide multi-user authorization."
     ),
     responses={
         404: {"model": ErrorDetailResponse, "description": "Resume document not found."},
