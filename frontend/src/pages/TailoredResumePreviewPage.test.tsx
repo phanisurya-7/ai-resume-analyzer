@@ -1,8 +1,12 @@
+import { AxiosError, AxiosHeaders } from 'axios'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../services/api'
-import type { TailoredResumeData } from '../types/tailoring'
+import type {
+  ResumeVersionDetailResponse,
+  TailoredResumeData,
+} from '../types/tailoring'
 import { TailoredResumePreviewPage } from './TailoredResumePreviewPage'
 
 const VALID_RESUME_ID = '11111111-1111-4111-8111-111111111111'
@@ -431,6 +435,481 @@ describe('TailoredResumePreviewPage', () => {
 
     await screen.findByRole('heading', { name: 'Tailored Resume Preview' })
     expect(screen.getByRole('button', { name: 'Confirm Review' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Back to Analyze' })).toBeVisible()
+  })
+
+  it('exports the current edited draft as a PDF, shows loading state, prevents repeated clicks, and keeps review pending', async () => {
+    const sample = createSampleTailoringData()
+    vi.spyOn(api, 'tailorResumeById').mockResolvedValue({
+      success: true,
+      message: 'ok',
+      data: sample,
+    })
+
+    let resolveExport: ((blob: Blob) => void) | null = null
+    const exportSpy = vi
+      .spyOn(api, 'exportTailoredResumePdf')
+      .mockImplementation(
+        () =>
+          new Promise<Blob>((resolve) => {
+            resolveExport = resolve
+          }),
+      )
+
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    const createObjectUrlMock = vi.fn(() => 'blob:http://localhost/tailored-123')
+    const revokeObjectUrlMock = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', {
+      writable: true,
+      configurable: true,
+      value: createObjectUrlMock,
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      writable: true,
+      configurable: true,
+      value: revokeObjectUrlMock,
+    })
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+
+    try {
+      renderPreviewRoute(VALID_RESUME_ID, {
+        jobDescriptionText: 'Required Skills: Python, FastAPI',
+      })
+
+      await screen.findByRole('region', { name: 'Professional Summary' })
+
+      // Edit summary & add a skill so export verifies latest draft state
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Professional Summary' }))
+      fireEvent.change(screen.getByLabelText('Edit Professional Summary'), {
+        target: { value: 'Edited export summary text.' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Done editing Professional Summary' }))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Technical Skills' }))
+      fireEvent.change(screen.getByLabelText('Add Technical Skills skill'), {
+        target: { value: 'Redis' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Add Skill' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Done editing Technical Skills' }))
+
+      const downloadBtn = screen.getByRole('button', { name: 'Download PDF' })
+      fireEvent.click(downloadBtn)
+
+      // Loading state & repeated click prevention
+      const loadingBtn = screen.getByRole('button', { name: 'Generating PDF...' })
+      expect(loadingBtn).toBeDisabled()
+      fireEvent.click(loadingBtn)
+      expect(exportSpy).toHaveBeenCalledTimes(1)
+
+      expect(exportSpy).toHaveBeenCalledWith(
+        VALID_RESUME_ID,
+        expect.objectContaining({
+          summary: 'Edited export summary text.',
+          technical_skills: ['Python', 'FastAPI', 'Redis'],
+        }),
+      )
+
+      const fakePdfBlob = new Blob(['%PDF-1.4 mock content'], {
+        type: 'application/pdf',
+      })
+      resolveExport!(fakePdfBlob)
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled()
+      })
+
+      expect(createObjectUrlMock).toHaveBeenCalledWith(fakePdfBlob)
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1)
+      expect(revokeObjectUrlMock).toHaveBeenCalledWith(
+        'blob:http://localhost/tailored-123',
+      )
+
+      // Export must preserve user edits and leave review status pending.
+      expect(
+        within(
+          screen.getByRole('region', { name: 'Professional Summary' }),
+        ).getByText('Edited export summary text.'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('Pending User Review')).toBeInTheDocument()
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        writable: true,
+        configurable: true,
+        value: originalCreateObjectURL,
+      })
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        writable: true,
+        configurable: true,
+        value: originalRevokeObjectURL,
+      })
+    }
+  })
+
+  it('displays an error banner and preserves draft when PDF export fails', async () => {
+    const sample = createSampleTailoringData()
+    vi.spyOn(api, 'tailorResumeById').mockResolvedValue({
+      success: true,
+      message: 'ok',
+      data: sample,
+    })
+    vi.spyOn(api, 'exportTailoredResumePdf').mockRejectedValueOnce(
+      new Error('Failed to render PDF document.'),
+    )
+
+    renderPreviewRoute(VALID_RESUME_ID, {
+      jobDescriptionText: 'Required Skills: Python',
+    })
+
+    await screen.findByRole('region', { name: 'Professional Summary' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Professional Summary' }))
+    fireEvent.change(screen.getByLabelText('Edit Professional Summary'), {
+      target: { value: 'Preserved summary after failed export.' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing Professional Summary' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Failed to render PDF document.')).toBeInTheDocument()
+
+    // Draft must remain intact and review must remain pending.
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Professional Summary' }),
+      ).getByText('Preserved summary after failed export.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Pending User Review')).toBeInTheDocument()
+  })
+
+  it('deduplicates repeated combined experience header parts and surfaces field location on 422 validation errors', async () => {
+    const longCombinedHeader =
+      'Senior Backend Engineer | CloudScale Technologies Inc. | CloudScale Technologies Inc. | ' +
+      'Distributed Platform & Core API Architecture Division | San Francisco, CA (Hybrid) | ' +
+      'January 2021 - Present | Leading Multi-Region Microservices & Telemetry Ingestion'
+    expect(longCombinedHeader.length).toBeGreaterThan(250)
+
+    const sample = createSampleTailoringData({
+      experience_entries: [
+        {
+          header: longCombinedHeader,
+          source_section: 'work_experience',
+          matched_jd_skills: ['Python'],
+          requires_user_review: true,
+          bullets: [
+            {
+              original_text: 'Built Python APIs',
+              tailored_text: 'Built Python APIs',
+              status: 'retained',
+              source_section: 'work_experience',
+              matched_jd_skills: ['Python'],
+              change_explanation: 'Retained.',
+              requires_user_review: true,
+            },
+          ],
+        },
+      ],
+    })
+
+    vi.spyOn(api, 'tailorResumeById').mockResolvedValue({
+      success: true,
+      message: 'ok',
+      data: sample,
+    })
+
+    const validationBlob = new Blob(
+      [
+        JSON.stringify({
+          detail: [
+            {
+              type: 'string_too_long',
+              loc: ['body', 'work_experience', 0, 'header'],
+              msg: 'String should have at most 1000 characters',
+            },
+          ],
+        }),
+      ],
+      { type: 'application/json' },
+    )
+    // Ensure Blob.text() exists reliably in jsdom
+    if (typeof validationBlob.text !== 'function') {
+      Object.defineProperty(validationBlob, 'text', {
+        value: async () =>
+          JSON.stringify({
+            detail: [
+              {
+                type: 'string_too_long',
+                loc: ['body', 'work_experience', 0, 'header'],
+                msg: 'String should have at most 1000 characters',
+              },
+            ],
+          }),
+      })
+    }
+
+    const axios422 = new AxiosError(
+      'Request failed with status code 422',
+      'ERR_BAD_REQUEST',
+      undefined,
+      undefined,
+      {
+        status: 422,
+        statusText: 'Unprocessable Entity',
+        headers: new AxiosHeaders(),
+        config: { headers: new AxiosHeaders() },
+        data: validationBlob,
+      },
+    )
+
+    const exportSpy = vi
+      .spyOn(api, 'exportTailoredResumePdf')
+      .mockRejectedValueOnce(axios422)
+
+    renderPreviewRoute(VALID_RESUME_ID, {
+      jobDescriptionText: 'Required Skills: Python',
+    })
+
+    await screen.findByRole('region', { name: 'Work Experience' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }))
+
+    expect(exportSpy).toHaveBeenCalledWith(
+      VALID_RESUME_ID,
+      expect.objectContaining({
+        work_experience: [
+          expect.objectContaining({
+            header:
+              'Senior Backend Engineer | CloudScale Technologies Inc. | ' +
+              'Distributed Platform & Core API Architecture Division | San Francisco, CA (Hybrid) | ' +
+              'January 2021 - Present | Leading Multi-Region Microservices & Telemetry Ingestion',
+            bullets: ['Built Python APIs'],
+          }),
+        ],
+      }),
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(
+      within(alert).getByText(
+        'Work Experience #1 Header: String should have at most 1000 characters',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('saves a new version without resetting draft or confirming review, and prevents duplicate save clicks', async () => {
+    const sample = createSampleTailoringData()
+    vi.spyOn(api, 'tailorResumeById').mockResolvedValue({
+      success: true,
+      message: 'ok',
+      data: sample,
+    })
+
+    let resolveSave: ((res: ResumeVersionDetailResponse) => void) | null = null
+    const saveSpy = vi.spyOn(api, 'saveResumeVersion').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve
+        }),
+    )
+
+    renderPreviewRoute(VALID_RESUME_ID, {
+      jobDescriptionText: 'Required Skills: Python, FastAPI',
+      jobTitle: 'Backend Engineer',
+      companyName: 'Acme Corp',
+      atsScore: 86.5,
+    })
+
+    await screen.findByRole('region', { name: 'Professional Summary' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Professional Summary' }))
+    fireEvent.change(screen.getByLabelText('Edit Professional Summary'), {
+      target: { value: 'Saved session summary draft.' },
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Done editing Professional Summary' }),
+    )
+
+    const saveBtn = screen.getByRole('button', { name: 'Save Version' })
+    fireEvent.click(saveBtn)
+
+    const savingBtn = screen.getByRole('button', { name: 'Saving Version...' })
+    expect(savingBtn).toBeDisabled()
+    fireEvent.click(savingBtn)
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+
+    expect(saveSpy).toHaveBeenCalledWith(
+      VALID_RESUME_ID,
+      expect.objectContaining({
+        job_title: 'Backend Engineer',
+        company_name: 'Acme Corp',
+        ats_score: 86.5,
+        review_status: 'pending_user_review',
+        draft: expect.objectContaining({
+          summary: 'Saved session summary draft.',
+        }),
+      }),
+    )
+
+    resolveSave!({
+      success: true,
+      message: 'Saved',
+      data: {
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        resume_document_id: VALID_RESUME_ID,
+        version_number: 1,
+        job_title: 'Backend Engineer',
+        company_name: 'Acme Corp',
+        job_description_snapshot: 'Required Skills: Python, FastAPI',
+        ats_score: 86.5,
+        review_status: 'pending_user_review',
+        draft: {
+          summary: 'Saved session summary draft.',
+          technical_skills: ['Python', 'FastAPI'],
+          soft_skills: ['Communication'],
+          work_experience: [],
+          internships: [],
+          projects: [],
+          education: null,
+          certifications: null,
+        },
+        created_at: '2026-12-03T10:00:00Z',
+        updated_at: '2026-12-03T10:00:00Z',
+      },
+    })
+
+    expect(await screen.findByText('Saved as Version v1.')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Review status remains Pending User Review/i),
+    ).toBeInTheDocument()
+    // Draft stays intact
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Professional Summary' }),
+      ).getByText('Saved session summary draft.'),
+    ).toBeInTheDocument()
+  })
+
+  it('loads a saved version, edits it, updates in place preserving version number, and warns on unsaved leave', async () => {
+    const versionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    vi.spyOn(api, 'getResumeVersion').mockResolvedValueOnce({
+      success: true,
+      message: 'ok',
+      data: {
+        id: versionId,
+        resume_document_id: VALID_RESUME_ID,
+        version_number: 2,
+        job_title: 'Platform Engineer',
+        company_name: 'Nimbus Labs',
+        job_description_snapshot: 'Python FastAPI',
+        ats_score: 90.0,
+        review_status: 'pending_user_review',
+        draft: {
+          summary: 'Restored v2 summary.',
+          technical_skills: ['Python', 'FastAPI'],
+          soft_skills: [],
+          work_experience: [
+            {
+              header: 'Nimbus Labs — Engineer',
+              bullets: ['Built distributed APIs'],
+            },
+          ],
+          internships: [],
+          projects: [],
+          education: 'B.S. CS',
+          certifications: null,
+        },
+        created_at: '2026-12-03T09:00:00Z',
+        updated_at: '2026-12-03T09:00:00Z',
+      },
+    })
+
+    const updateSpy = vi.spyOn(api, 'updateResumeVersion').mockResolvedValueOnce({
+      success: true,
+      message: 'Updated',
+      data: {
+        id: versionId,
+        resume_document_id: VALID_RESUME_ID,
+        version_number: 2,
+        job_title: 'Platform Engineer',
+        company_name: 'Nimbus Labs',
+        job_description_snapshot: 'Python FastAPI',
+        ats_score: 90.0,
+        review_status: 'pending_user_review',
+        draft: {
+          summary: 'Updated v2 summary in place.',
+          technical_skills: ['Python', 'FastAPI'],
+          soft_skills: [],
+          work_experience: [
+            {
+              header: 'Nimbus Labs — Engineer',
+              bullets: ['Built distributed APIs'],
+            },
+          ],
+          internships: [],
+          projects: [],
+          education: 'B.S. CS',
+          certifications: null,
+        },
+        created_at: '2026-12-03T09:00:00Z',
+        updated_at: '2026-12-03T10:05:00Z',
+      },
+    })
+
+    render(
+      <MemoryRouter
+        initialEntries={[`/resumes/${VALID_RESUME_ID}/preview?versionId=${versionId}`]}
+      >
+        <Routes>
+          <Route
+            path="/resumes/:resumeId/preview"
+            element={<TailoredResumePreviewPage />}
+          />
+          <Route path="/analyze" element={<div>Analyze Page Route</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByText(/Version v2 · Platform Engineer · Nimbus Labs/i),
+    ).toBeInTheDocument()
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Professional Summary' }),
+      ).getByText('Restored v2 summary.'),
+    ).toBeInTheDocument()
+
+    // Edit summary -> unsaved warning check on Back to Analyze
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Professional Summary' }))
+    fireEvent.change(screen.getByLabelText('Edit Professional Summary'), {
+      target: { value: 'Updated v2 summary in place.' },
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Done editing Professional Summary' }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Analyze' }))
+    expect(screen.getByText('Leave with unsaved edits?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay on Preview' }))
+
+    // Explicit update calls PUT preserving version 2
+    fireEvent.click(screen.getByRole('button', { name: 'Update Version v2' }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(
+        VALID_RESUME_ID,
+        versionId,
+        expect.objectContaining({
+          draft: expect.objectContaining({
+            summary: 'Updated v2 summary in place.',
+          }),
+        }),
+      )
+    })
+    expect(
+      await screen.findByText('Updated Version v2 successfully.'),
+    ).toBeInTheDocument()
   })
 })

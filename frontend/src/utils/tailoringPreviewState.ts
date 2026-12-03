@@ -1,8 +1,10 @@
 import type {
   PreservedStatus,
   RequirementLevel,
+  ResumeVersionDetailData,
   ReviewStatus,
   TailoredResumeData,
+  TailoredResumePdfExportPayload,
   TailoringStatus,
 } from '../types/tailoring'
 
@@ -286,4 +288,407 @@ export function hasDraftEdits(
   }
 
   return false
+}
+
+function normalizeExperienceHeader(header: string): string {
+  const trimmed = header.trim()
+  if (!trimmed.includes('|')) return trimmed
+  const uniqueParts: string[] = []
+  const seen = new Set<string>()
+  for (const rawPart of trimmed.split('|')) {
+    const part = rawPart.trim()
+    if (!part) continue
+    const key = part.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      uniqueParts.push(part)
+    }
+  }
+  return uniqueParts.join(' | ')
+}
+
+export function buildPdfExportPayload(
+  draft: EditableTailoredResume,
+): TailoredResumePdfExportPayload {
+  const mapEntries = (entries: EditableExperienceEntry[]) =>
+    entries
+      .map((entry) => ({
+        header: normalizeExperienceHeader(entry.header),
+        bullets: entry.bullets.map((b) => b.text.trim()).filter(Boolean),
+      }))
+      .filter((entry) => Boolean(entry.header) || entry.bullets.length > 0)
+
+  return {
+    summary: draft.summary.text.trim() || null,
+    technical_skills: draft.technicalSkills
+      .map((skill) => skill.name.trim())
+      .filter(Boolean),
+    soft_skills: draft.softSkills
+      .map((skill) => skill.name.trim())
+      .filter(Boolean),
+    work_experience: mapEntries(draft.workExperience),
+    internships: mapEntries(draft.internships),
+    projects: draft.projects
+      .map((proj) => ({
+        title: proj.title.trim(),
+        description: proj.description.trim(),
+        technologies: proj.technologies.map((t) => t.trim()).filter(Boolean),
+      }))
+      .filter(
+        (proj) =>
+          Boolean(proj.title) ||
+          Boolean(proj.description) ||
+          proj.technologies.length > 0,
+      ),
+    education: draft.education.content.trim() || null,
+    certifications: draft.certifications.content.trim() || null,
+  }
+}
+
+export function createDraftFromSavedVersion(
+  resumeId: string,
+  filename: string,
+  version: ResumeVersionDetailData,
+): EditableTailoredResume {
+  const saved = version.draft
+
+  const mapExperience = (
+    entries: TailoredResumePdfExportPayload['work_experience'],
+    sourceSection: 'work_experience' | 'internships',
+  ): EditableExperienceEntry[] =>
+    entries.map((entry, entryIdx) => ({
+      id: `saved-${sourceSection}-${entryIdx}`,
+      originalHeader: entry.header,
+      header: entry.header,
+      sourceSection,
+      matchedJdSkills: [],
+      requiresUserVerification: version.review_status !== 'approved_by_user',
+      isUserAdded: false,
+      isEdited: false,
+      bullets: entry.bullets.map((bulletText, bIdx) => ({
+        id: `saved-${sourceSection}-${entryIdx}-b-${bIdx}`,
+        originalText: bulletText,
+        text: bulletText,
+        status: 'retained',
+        sourceSection,
+        matchedJdSkills: [],
+        changeExplanation: `Loaded from saved version v${version.version_number}.`,
+        requiresUserVerification: version.review_status !== 'approved_by_user',
+        isUserAdded: false,
+        isEdited: false,
+      })),
+    }))
+
+  const hasContent = (val: string | null | undefined) => Boolean(val && val.trim())
+
+  return {
+    resumeId,
+    filename,
+    reviewRequired: true,
+    reviewStatus: version.review_status,
+    summary: {
+      originalText: saved.summary ?? null,
+      text: saved.summary ?? '',
+      status: hasContent(saved.summary) ? 'retained' : 'insufficient_evidence',
+      sourceSections: hasContent(saved.summary) ? ['saved_version'] : [],
+      changeExplanation: `Loaded from saved version v${version.version_number}.`,
+      requiresUserVerification: version.review_status !== 'approved_by_user',
+      isEdited: false,
+    },
+    technicalSkills: saved.technical_skills.map((name, idx) => ({
+      id: `saved-tech-${idx}-${name}`,
+      name,
+      category: 'technical_skills',
+      isJdMatch: false,
+      requirementLevel: null,
+      sourceSections: ['saved_version'],
+      isUserAdded: false,
+      isEdited: false,
+    })),
+    softSkills: saved.soft_skills.map((name, idx) => ({
+      id: `saved-soft-${idx}-${name}`,
+      name,
+      category: 'soft_skills',
+      isJdMatch: false,
+      requirementLevel: null,
+      sourceSections: ['saved_version'],
+      isUserAdded: false,
+      isEdited: false,
+    })),
+    excludedMissingJdSkills: [],
+    skillsStatus:
+      saved.technical_skills.length > 0 || saved.soft_skills.length > 0
+        ? 'retained'
+        : 'insufficient_evidence',
+    skillsSourceSections: ['saved_version'],
+    skillsChangeExplanation: `Loaded from saved version v${version.version_number}.`,
+    workExperience: mapExperience(saved.work_experience, 'work_experience'),
+    internships: mapExperience(saved.internships, 'internships'),
+    projects: saved.projects.map((proj, idx) => ({
+      id: `saved-proj-${idx}`,
+      originalTitle: proj.title,
+      title: proj.title,
+      originalText: proj.description
+        ? `${proj.title}\n${proj.description}`
+        : proj.title,
+      description: proj.description,
+      technologies: [...proj.technologies],
+      matchedJdSkills: [],
+      status: 'retained',
+      sourceSection: 'projects',
+      changeExplanation: `Loaded from saved version v${version.version_number}.`,
+      requiresUserVerification: version.review_status !== 'approved_by_user',
+      isUserAdded: false,
+      isEdited: false,
+    })),
+    projectsStatus: saved.projects.length > 0 ? 'retained' : 'insufficient_evidence',
+    education: {
+      sectionName: 'education',
+      originalContent: saved.education ?? null,
+      content: saved.education ?? '',
+      status: hasContent(saved.education) ? 'retained' : 'insufficient_evidence',
+      sourceSection: hasContent(saved.education) ? 'education' : null,
+      changeExplanation: `Loaded from saved version v${version.version_number}.`,
+      requiresUserVerification: version.review_status !== 'approved_by_user',
+      isEdited: false,
+    },
+    certifications: {
+      sectionName: 'certifications',
+      originalContent: saved.certifications ?? null,
+      content: saved.certifications ?? '',
+      status: hasContent(saved.certifications) ? 'retained' : 'insufficient_evidence',
+      sourceSection: hasContent(saved.certifications) ? 'certifications' : null,
+      changeExplanation: `Loaded from saved version v${version.version_number}.`,
+      requiresUserVerification: version.review_status !== 'approved_by_user',
+      isEdited: false,
+    },
+    changeExplanations: [
+      `Loaded saved version v${version.version_number} from persistent storage.`,
+    ],
+    sourceEvidenceSections: ['saved_version'],
+    disclaimer:
+      'Loaded from a persisted resume version. Review all edits carefully before updating or exporting.',
+  }
+}
+
+export function hasSavedDraftEdits(
+  baselineVersion: ResumeVersionDetailData,
+  draft: EditableTailoredResume,
+): boolean {
+  const current = buildPdfExportPayload(draft)
+  const normalizeSaved = (payload: TailoredResumePdfExportPayload) => ({
+    summary: (payload.summary ?? '').trim() || null,
+    technical_skills: payload.technical_skills.map((s) => s.trim()).filter(Boolean),
+    soft_skills: payload.soft_skills.map((s) => s.trim()).filter(Boolean),
+    work_experience: payload.work_experience.map((e) => ({
+      header: normalizeExperienceHeader(e.header),
+      bullets: e.bullets.map((b) => b.trim()).filter(Boolean),
+    })),
+    internships: payload.internships.map((e) => ({
+      header: normalizeExperienceHeader(e.header),
+      bullets: e.bullets.map((b) => b.trim()).filter(Boolean),
+    })),
+    projects: payload.projects.map((p) => ({
+      title: p.title.trim(),
+      description: p.description.trim(),
+      technologies: p.technologies.map((t) => t.trim()).filter(Boolean),
+    })),
+    education: (payload.education ?? '').trim() || null,
+    certifications: (payload.certifications ?? '').trim() || null,
+  })
+
+  if (
+    JSON.stringify(normalizeSaved(current)) !==
+    JSON.stringify(normalizeSaved(baselineVersion.draft))
+  ) {
+    return true
+  }
+
+  return draft.reviewStatus !== baselineVersion.review_status
+}
+
+export type DiffStatus = 'added' | 'removed' | 'modified' | 'unchanged'
+
+export interface TextSectionDiff {
+  section: string
+  status: DiffStatus
+  leftText: string
+  rightText: string
+}
+
+export interface SkillsSectionDiff {
+  section: string
+  status: DiffStatus
+  added: string[]
+  removed: string[]
+  unchanged: string[]
+}
+
+export interface ExperienceItemDiff {
+  label: string
+  status: DiffStatus
+  leftSummary: string
+  rightSummary: string
+  addedBullets: string[]
+  removedBullets: string[]
+}
+
+export interface SavedVersionComparison {
+  textSections: TextSectionDiff[]
+  skillsSections: SkillsSectionDiff[]
+  experienceDiffs: ExperienceItemDiff[]
+  internshipDiffs: ExperienceItemDiff[]
+  projectDiffs: ExperienceItemDiff[]
+}
+
+function comparePlainSection(
+  section: string,
+  leftVal: string | null | undefined,
+  rightVal: string | null | undefined,
+): TextSectionDiff {
+  const leftText = (leftVal ?? '').trim()
+  const rightText = (rightVal ?? '').trim()
+  let status: DiffStatus = 'unchanged'
+  if (!leftText && rightText) status = 'added'
+  else if (leftText && !rightText) status = 'removed'
+  else if (leftText !== rightText) status = 'modified'
+  return { section, status, leftText, rightText }
+}
+
+function compareSkillList(
+  section: string,
+  leftList: string[],
+  rightList: string[],
+): SkillsSectionDiff {
+  const leftMap = new Map(leftList.map((s) => [s.trim().toLowerCase(), s.trim()]))
+  const rightMap = new Map(rightList.map((s) => [s.trim().toLowerCase(), s.trim()]))
+
+  const added: string[] = []
+  const removed: string[] = []
+  const unchanged: string[] = []
+
+  for (const [key, val] of rightMap.entries()) {
+    if (!key) continue
+    if (leftMap.has(key)) unchanged.push(val)
+    else added.push(val)
+  }
+  for (const [key, val] of leftMap.entries()) {
+    if (!key) continue
+    if (!rightMap.has(key)) removed.push(val)
+  }
+
+  let status: DiffStatus = 'unchanged'
+  if (leftMap.size === 0 && rightMap.size > 0) status = 'added'
+  else if (leftMap.size > 0 && rightMap.size === 0) status = 'removed'
+  else if (added.length > 0 || removed.length > 0) status = 'modified'
+
+  return { section, status, added, removed, unchanged }
+}
+
+function compareStructuredEntries(
+  leftEntries: { key: string; lines: string[]; display: string }[],
+  rightEntries: { key: string; lines: string[]; display: string }[],
+): ExperienceItemDiff[] {
+  const maxLen = Math.max(leftEntries.length, rightEntries.length)
+  const diffs: ExperienceItemDiff[] = []
+
+  for (let i = 0; i < maxLen; i++) {
+    const left = leftEntries[i]
+    const right = rightEntries[i]
+    if (!left && right) {
+      diffs.push({
+        label: right.key || `Entry #${i + 1}`,
+        status: 'added',
+        leftSummary: '',
+        rightSummary: right.display,
+        addedBullets: right.lines,
+        removedBullets: [],
+      })
+    } else if (left && !right) {
+      diffs.push({
+        label: left.key || `Entry #${i + 1}`,
+        status: 'removed',
+        leftSummary: left.display,
+        rightSummary: '',
+        addedBullets: [],
+        removedBullets: left.lines,
+      })
+    } else if (left && right) {
+      const leftSet = new Set(left.lines)
+      const rightSet = new Set(right.lines)
+      const addedBullets = right.lines.filter((line) => !leftSet.has(line))
+      const removedBullets = left.lines.filter((line) => !rightSet.has(line))
+      const changed =
+        left.display !== right.display ||
+        addedBullets.length > 0 ||
+        removedBullets.length > 0
+      diffs.push({
+        label: right.key || left.key || `Entry #${i + 1}`,
+        status: changed ? 'modified' : 'unchanged',
+        leftSummary: left.display,
+        rightSummary: right.display,
+        addedBullets,
+        removedBullets,
+      })
+    }
+  }
+
+  return diffs
+}
+
+export function buildSavedVersionComparison(
+  leftVersion: ResumeVersionDetailData,
+  rightVersion: ResumeVersionDetailData,
+): SavedVersionComparison {
+  const left = leftVersion.draft
+  const right = rightVersion.draft
+
+  const formatExp = (entries: TailoredResumePdfExportPayload['work_experience']) =>
+    entries.map((entry) => ({
+      key: entry.header,
+      lines: entry.bullets,
+      display: [entry.header, ...entry.bullets].filter(Boolean).join('\n'),
+    }))
+
+  const formatProjects = (projects: TailoredResumePdfExportPayload['projects']) =>
+    projects.map((proj) => ({
+      key: proj.title,
+      lines: [
+        ...(proj.description ? proj.description.split('\n').filter(Boolean) : []),
+        ...(proj.technologies.length > 0
+          ? [`Technologies: ${proj.technologies.join(', ')}`]
+          : []),
+      ],
+      display: [
+        proj.title,
+        proj.description,
+        proj.technologies.length > 0 ? `Technologies: ${proj.technologies.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    }))
+
+  return {
+    textSections: [
+      comparePlainSection('Professional Summary', left.summary, right.summary),
+      comparePlainSection('Education', left.education, right.education),
+      comparePlainSection('Certifications', left.certifications, right.certifications),
+    ],
+    skillsSections: [
+      compareSkillList('Technical Skills', left.technical_skills, right.technical_skills),
+      compareSkillList('Soft Skills', left.soft_skills, right.soft_skills),
+    ],
+    experienceDiffs: compareStructuredEntries(
+      formatExp(left.work_experience),
+      formatExp(right.work_experience),
+    ),
+    internshipDiffs: compareStructuredEntries(
+      formatExp(left.internships),
+      formatExp(right.internships),
+    ),
+    projectDiffs: compareStructuredEntries(
+      formatProjects(left.projects),
+      formatProjects(right.projects),
+    ),
+  }
 }

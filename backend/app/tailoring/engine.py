@@ -322,6 +322,27 @@ def _tailor_skills(
     )
 
 
+def _looks_like_experience_prose(line: str) -> bool:
+    """Detect non-bulleted description sentences so they are not stuffed into job headers."""
+    if len(line) > 100:
+        return True
+    if line.endswith((".", "!", "?")) and len(line.split()) >= 6:
+        lower = line.lower()
+        if not lower.endswith(("inc.", "ltd.", "corp.", "llc.", "co.")):
+            return True
+    return False
+
+
+def _merge_header_segment(existing: str | None, segment: str) -> str:
+    """Append a header segment only when it does not duplicate existing header parts."""
+    if not existing:
+        return segment
+    parts = [part.strip() for part in existing.split("|") if part.strip()]
+    if any(part.lower() == segment.lower() for part in parts):
+        return existing
+    return f"{existing} | {segment}"
+
+
 def _tailor_experience(
     resume_analysis: ResumeAnalysisData,
     jd_lookup: dict[str, str],
@@ -365,6 +386,24 @@ def _tailor_experience(
                 )
             )
 
+        def append_bullet_text(raw_body: str) -> None:
+            nonlocal any_rewritten
+            rewritten, was_changed, explanation = _rewrite_bullet_safely(raw_body)
+            if was_changed:
+                any_rewritten = True
+            matched_skills = _matched_jd_skills_in_text(raw_body, jd_lookup)
+            current_bullets.append(
+                TailoredBullet(
+                    original_text=raw_body,
+                    tailored_text=rewritten,
+                    status="rewritten" if was_changed else "retained",
+                    source_section=sec.section_name,
+                    matched_jd_skills=matched_skills,
+                    change_explanation=explanation,
+                    requires_user_review=True,
+                )
+            )
+
         for raw_line in sec.content.splitlines():
             stripped = raw_line.strip()
             if not stripped:
@@ -372,31 +411,15 @@ def _tailor_experience(
 
             bullet_match = _BULLET_PREFIX_RE.match(stripped)
             if bullet_match:
-                bullet_body = bullet_match.group(1).strip()
-                rewritten, was_changed, explanation = _rewrite_bullet_safely(bullet_body)
-                if was_changed:
-                    any_rewritten = True
-                matched_skills = _matched_jd_skills_in_text(bullet_body, jd_lookup)
-                current_bullets.append(
-                    TailoredBullet(
-                        original_text=bullet_body,
-                        tailored_text=rewritten,
-                        status="rewritten" if was_changed else "retained",
-                        source_section=sec.section_name,
-                        matched_jd_skills=matched_skills,
-                        change_explanation=explanation,
-                        requires_user_review=True,
-                    )
-                )
+                append_bullet_text(bullet_match.group(1).strip())
+            elif current_header is not None and _looks_like_experience_prose(stripped):
+                append_bullet_text(stripped)
+            elif current_bullets:
+                flush_entry()
+                current_bullets = []
+                current_header = stripped
             else:
-                if current_bullets:
-                    flush_entry()
-                    current_bullets = []
-                    current_header = stripped
-                elif current_header is not None:
-                    current_header = f"{current_header} | {stripped}"
-                else:
-                    current_header = stripped
+                current_header = _merge_header_segment(current_header, stripped)
 
         flush_entry()
 

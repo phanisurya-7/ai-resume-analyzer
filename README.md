@@ -15,8 +15,8 @@ A modular full-stack application for analyzing resumes against target job descri
 ### Backend
 - **Python** + **FastAPI**
 - **Pydantic** & **Pydantic Settings**
-- **PyMuPDF** (`pymupdf`) & **python-multipart**
-- **SQLAlchemy** (`psycopg` driver, PostgreSQL / Supabase-compatible)
+- **PyMuPDF** (`pymupdf`), **ReportLab** (`reportlab`), & **python-multipart**
+- **SQLAlchemy** + **Alembic** (`psycopg` driver, PostgreSQL / Supabase-compatible, plus local SQLite dev support)
 
 ---
 
@@ -664,8 +664,50 @@ npm run dev
   - Side-by-side **Missing Job Description Skills** panel (never auto-added) and **Change Explanations & Provenance** panel showing original vs. tailored wording, source sections, and items requiring user verification.
   - **Reset Changes** confirmation modal restoring the original Task 5.1 tailoring output, plus explicit **Confirm Review** action (`Pending User Review` by default).
 - **Current Limitations**:
-  - **Session-only edits**: Edits are stored in React state for the current preview session only and are **not permanently saved yet** (navigating away or refreshing discards unsaved edits).
-  - **PDF generation**: Not implemented yet — PDF export of the tailored resume is planned for **Task 5.3**.
+  - **Session edits before saving**: Preview edits stay in React state until you explicitly click **Save Version** or **Update Version**; refreshing before saving discards unpersisted edits.
+  - **PDF download**: Preview downloads use `POST /api/v1/resumes/{resume_id}/export-pdf` against the current editable draft, while saved versions can be exported directly via `GET /api/v1/resumes/{resume_id}/versions/{version_id}/export-pdf`.
+
+### 13. Tailored Resume PDF Export
+- **Dependency**: Built with **ReportLab** (`reportlab` Platypus) using standard built-in Helvetica fonts on an A4 single-column layout.
+- **Endpoint**: `POST /api/v1/resumes/{resume_id}/export-pdf`
+  - Validates `resume_id` (`UUID`) and strict draft payload (`TailoredResumePdfExportRequest` with length/item limits, control-character cleanup, empty-entry filtering, and extra-field rejection).
+  - Generates the PDF strictly from the user's current editable preview draft (`summary`, `technical_skills`, `soft_skills`, `work_experience`, `internships`, `projects`, `education`, `certifications`, and optional `additional_sections`) — never from the unedited Task 5.1 output or original PDF body, while preserving detected candidate name/contact header lines when omitted.
+  - Streams an in-memory `BytesIO` response with `Content-Type: application/pdf` and safe `Content-Disposition: attachment; filename="tailored_resume.pdf"`.
+- **Frontend Workflow**: Clicking **Download PDF** on `/resumes/:resumeId/preview` posts the live `draft` state as a binary Axios `blob`, triggers a browser download, and releases the temporary object URL without clearing edits or auto-confirming review status.
+- **PDF Layout & Formatting**:
+  - Clean A4 layout with margins, section hierarchy, wrapped paragraphs, bullet lists, multi-page page breaks (`Page X of Y` footer on multi-page exports), XML escaping for special characters, and automatic omission of empty sections.
+- **Limitations & Storage Guarantee**:
+  - Generated PDFs are rendered in memory on demand and **are not permanently stored, saved, or versioned** on disk or in a database.
+  - The original uploaded PDF remains completely untouched.
+
+### 14. Resume Version Management & Persistence
+- **Database Models & Persistence**:
+  - `ResumeDocument` (`resume_documents` table): Persists uploaded resume UUIDs, `original_filename`, `stored_filename`, `file_size`, `content_type`, `status`, sequential `next_version_number` counter, and `created_at` / `updated_at` timestamps across backend restarts.
+  - `ResumeVersion` (`resume_versions` table): Persists sequential snapshots (`version_number`, unique per `resume_document_id`), `job_title`, `company_name`, `job_description_snapshot`, `ats_score`, structured edited `tailored_content` (`JSONB` on PostgreSQL / `JSON` on SQLite), `review_status`, and timestamps.
+  - Original uploaded PDF files are never modified; previously saved versions remain readable, editable, comparable, and exportable to PDF even if the temporary source PDF upload file is removed from disk. Generated PDF binaries are never permanently stored in the database.
+- **Database Setup & Alembic Migrations**:
+  1. Configure `DATABASE_URL` in `backend/.env` (see [backend/.env.example](backend/.env.example)):
+     - PostgreSQL (recommended for production/multi-process):
+       `DATABASE_URL="postgresql+psycopg://<username>:<password>@localhost:5432/ai_resume_analyzer"`
+     - Local single-user SQLite dev option:
+       `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"`
+  2. Run database migrations from the repo root (or `backend/`):
+     ```bash
+     backend\.venv\Scripts\alembic.exe -c backend/alembic.ini upgrade head
+     ```
+- **Version Management API Endpoints**:
+  - `POST /api/v1/resumes/{resume_id}/versions` — Save the current edited draft as the next sequential version (`v1`, `v2`, ...) inside a DB transaction.
+  - `GET /api/v1/resumes/{resume_id}/versions` — List lightweight version summaries and `source_file_available` flag.
+  - `GET /api/v1/resumes/{resume_id}/versions/{version_id}` — Retrieve full saved version draft and metadata.
+  - `PUT /api/v1/resumes/{resume_id}/versions/{version_id}` — Update an existing saved version in place while preserving its identity, `version_number`, and `created_at`.
+  - `DELETE /api/v1/resumes/{resume_id}/versions/{version_id}` — Delete a version transactionally without renumbering remaining or future versions.
+  - `GET /api/v1/resumes/{resume_id}/versions/{version_id}/export-pdf` — Render an in-memory ATS-friendly PDF directly from that saved version's stored draft via ReportLab (`tailored_resume_v{N}.pdf`).
+- **Frontend Save, Edit, Delete, Compare & Export Workflows**:
+  - **Save / Update**: Click **Save Version** on `/resumes/:resumeId/preview` to store the live draft, job title, company, JD snapshot, ATS score (when available), and review status without resetting your edits or auto-approving review. Opening a saved version loads `/resumes/:resumeId/preview?versionId=...` with **Update Version vN** (in-place update) and **Save as New Version**.
+  - **Version History & Deterministic Diff**: Visit `/resumes/:resumeId/versions` to **View**, **Edit**, **Download PDF**, or **Delete** (with confirmation modal) saved versions, and select any two versions under **Compare Two Versions** for deterministic side-by-side diffs (Added / Removed / Modified / Unchanged across summary, technical & soft skills, experience, internships, projects, education, and certifications).
+- **Security & Deployment Limitations**:
+  - **No Authentication / Multi-User Authorization Yet**: Authentication and user ownership checks are not implemented yet. **UUIDs alone do not provide user authorization**; version and resume endpoints are intended for local development only and are **not production-ready for multi-user deployment** until authentication and per-user access controls are added.
+  - **Backup & Operations**: Ensure regular automated PostgreSQL backups (`pg_dump` / managed snapshots) alongside object/volume backups for `UPLOAD_DIR`, run `alembic upgrade head` during deployments before starting app workers, and never commit `.env` or database credentials.
 
 ---
 

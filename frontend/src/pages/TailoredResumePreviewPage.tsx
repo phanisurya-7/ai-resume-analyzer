@@ -3,12 +3,21 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  Download,
   FileWarning,
+  History,
   Info,
   RotateCcw,
+  Save,
   ShieldAlert,
 } from 'lucide-react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom'
 import { ChangeExplanationsPanel } from '../components/preview/ChangeExplanationsPanel'
 import { MissingSkillsPanel } from '../components/preview/MissingSkillsPanel'
 import { ResumeDocumentPreview } from '../components/preview/ResumeDocumentPreview'
@@ -26,14 +35,28 @@ import { Input, Textarea } from '../components/ui/FormControls'
 import { Loading } from '../components/ui/Loading'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
-import { extractApiErrorMessage, tailorResumeById } from '../services/api'
+import {
+  calculateResumeAtsScore,
+  exportTailoredResumePdf,
+  extractApiErrorMessage,
+  extractBlobApiErrorMessage,
+  getResumeVersion,
+  saveResumeVersion,
+  tailorResumeById,
+  updateResumeVersion,
+} from '../services/api'
 import type {
   PreviewLocationState,
+  ResumeVersionDetailData,
+  ReviewStatus,
   TailoredResumeData,
 } from '../types/tailoring'
 import {
+  buildPdfExportPayload,
+  createDraftFromSavedVersion,
   createEditableDraft,
   hasDraftEdits,
+  hasSavedDraftEdits,
   type EditableTailoredResume,
 } from '../utils/tailoringPreviewState'
 
@@ -42,9 +65,12 @@ const UUID_RE =
 
 export function TailoredResumePreviewPage() {
   const { resumeId = '' } = useParams<{ resumeId: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
   const location = useLocation()
   const navigate = useNavigate()
   const locationState = (location.state as PreviewLocationState | null) ?? null
+  const versionIdParam =
+    searchParams.get('versionId') || locationState?.versionId || ''
 
   const [jobTitle, setJobTitle] = useState(locationState?.jobTitle ?? '')
   const [companyName, setCompanyName] = useState(
@@ -53,22 +79,31 @@ export function TailoredResumePreviewPage() {
   const [jdInput, setJdInput] = useState(
     locationState?.jobDescriptionText ?? '',
   )
+  const [atsScore, setAtsScore] = useState<number | null>(
+    locationState?.atsScore ?? null,
+  )
   const [jdInputError, setJdInputError] = useState('')
 
   const [originalTailoring, setOriginalTailoring] =
     useState<TailoredResumeData | null>(locationState?.initialTailoring ?? null)
+  const [loadedSavedVersion, setLoadedSavedVersion] =
+    useState<ResumeVersionDetailData | null>(null)
   const [draft, setDraft] = useState<EditableTailoredResume | null>(() =>
     locationState?.initialTailoring
       ? createEditableDraft(locationState.initialTailoring)
       : null,
   )
 
+  const isResumeIdValid = UUID_RE.test(resumeId)
+  const isVersionIdValid = !versionIdParam || UUID_RE.test(versionIdParam)
+
   const [isLoading, setIsLoading] = useState<boolean>(
     Boolean(
       resumeId &&
-        UUID_RE.test(resumeId) &&
-        locationState?.jobDescriptionText &&
-        !locationState?.initialTailoring,
+        isResumeIdValid &&
+        isVersionIdValid &&
+        ((versionIdParam && !locationState?.initialTailoring) ||
+          (locationState?.jobDescriptionText && !locationState?.initialTailoring)),
     ),
   )
   const [errorState, setErrorState] = useState<{
@@ -78,8 +113,16 @@ export function TailoredResumePreviewPage() {
 
   const [isResetModalOpen, setIsResetModalOpen] = useState(false)
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
+  const [isExportingPdf, setIsExportingPdf] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
-  const isResumeIdValid = UUID_RE.test(resumeId)
+  const [isSavingVersion, setIsSavingVersion] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveSuccess, setSaveSuccess] = useState<{
+    versionNumber: number
+    reviewStatus: ReviewStatus
+    isUpdate: boolean
+  } | null>(null)
 
   const runTailorRequest = useCallback(
     async (
@@ -98,8 +141,18 @@ export function TailoredResumePreviewPage() {
           throw new Error('Received an unexpected tailoring response format.')
         }
         setErrorState(null)
+        setLoadedSavedVersion(null)
         setOriginalTailoring(response.data)
         setDraft(createEditableDraft(response.data))
+        if (typeof calculateResumeAtsScore === 'function') {
+          void calculateResumeAtsScore(targetId, jobDescriptionText)
+            .then((score) => {
+              if (isStillMounted() && score !== null) {
+                setAtsScore(score)
+              }
+            })
+            .catch(() => undefined)
+        }
       } catch (err) {
         if (!isStillMounted()) return
         const parsed = extractApiErrorMessage(
@@ -126,7 +179,51 @@ export function TailoredResumePreviewPage() {
   )
 
   useEffect(() => {
-    if (!isResumeIdValid || locationState?.initialTailoring) {
+    if (!isResumeIdValid || !isVersionIdValid) {
+      return
+    }
+
+    if (versionIdParam) {
+      let active = true
+      getResumeVersion(resumeId, versionIdParam)
+        .then((response) => {
+          if (!active) return
+          const ver = response.data
+          setErrorState(null)
+          setOriginalTailoring(null)
+          setLoadedSavedVersion(ver)
+          setJobTitle(ver.job_title ?? '')
+          setCompanyName(ver.company_name ?? '')
+          setJdInput(ver.job_description_snapshot ?? '')
+          setAtsScore(ver.ats_score ?? null)
+          setDraft(
+            createDraftFromSavedVersion(
+              resumeId,
+              `tailored_resume_v${ver.version_number}.pdf`,
+              ver,
+            ),
+          )
+        })
+        .catch((err) => {
+          if (!active) return
+          const parsed = extractApiErrorMessage(
+            err,
+            'Unable to load saved resume version.',
+          )
+          setErrorState(parsed)
+        })
+        .finally(() => {
+          if (active) {
+            setIsLoading(false)
+          }
+        })
+
+      return () => {
+        active = false
+      }
+    }
+
+    if (locationState?.initialTailoring) {
       return
     }
 
@@ -147,8 +244,21 @@ export function TailoredResumePreviewPage() {
           throw new Error('Received an unexpected tailoring response format.')
         }
         setErrorState(null)
+        setLoadedSavedVersion(null)
         setOriginalTailoring(response.data)
         setDraft(createEditableDraft(response.data))
+        if (typeof calculateResumeAtsScore === 'function') {
+          void calculateResumeAtsScore(
+            resumeId,
+            locationState?.jobDescriptionText ?? jdText,
+          )
+            .then((score) => {
+              if (active && score !== null) {
+                setAtsScore(score)
+              }
+            })
+            .catch(() => undefined)
+        }
       })
       .catch((err) => {
         if (!active) return
@@ -170,6 +280,8 @@ export function TailoredResumePreviewPage() {
   }, [
     resumeId,
     isResumeIdValid,
+    isVersionIdValid,
+    versionIdParam,
     locationState?.initialTailoring,
     locationState?.jobDescriptionText,
   ])
@@ -179,12 +291,21 @@ export function TailoredResumePreviewPage() {
         message: 'The provided resume ID is not a valid UUID.',
         statusCode: 422,
       }
-    : errorState
+    : !isVersionIdValid
+      ? {
+          message: 'The provided version ID is not a valid UUID.',
+          statusCode: 422,
+        }
+      : errorState
 
   const hasUnsavedChanges = useMemo(() => {
-    if (!originalTailoring || !draft) return false
+    if (!draft) return false
+    if (loadedSavedVersion) {
+      return hasSavedDraftEdits(loadedSavedVersion, draft)
+    }
+    if (!originalTailoring) return false
     return hasDraftEdits(originalTailoring, draft)
-  }, [originalTailoring, draft])
+  }, [originalTailoring, loadedSavedVersion, draft])
 
   useEffect(() => {
     if (!hasUnsavedChanges) return
@@ -197,6 +318,17 @@ export function TailoredResumePreviewPage() {
   }, [hasUnsavedChanges])
 
   const handleConfirmReset = () => {
+    if (loadedSavedVersion) {
+      setDraft(
+        createDraftFromSavedVersion(
+          resumeId,
+          `tailored_resume_v${loadedSavedVersion.version_number}.pdf`,
+          loadedSavedVersion,
+        ),
+      )
+      setIsResetModalOpen(false)
+      return
+    }
     if (!originalTailoring) return
     setDraft(createEditableDraft(originalTailoring))
     setIsResetModalOpen(false)
@@ -213,6 +345,130 @@ export function TailoredResumePreviewPage() {
             : 'approved_by_user',
       }
     })
+  }
+
+  const handleDownloadPdf = async () => {
+    if (!draft || !isResumeIdValid || isExportingPdf) return
+
+    const payload = buildPdfExportPayload(draft)
+    const hasRenderableContent = Boolean(
+      payload.summary ||
+        payload.technical_skills.length ||
+        payload.soft_skills.length ||
+        payload.work_experience.length ||
+        payload.internships.length ||
+        payload.projects.length ||
+        payload.education ||
+        payload.certifications,
+    )
+
+    if (!hasRenderableContent) {
+      setExportError(
+        'Cannot export an empty resume. Keep or add at least one populated section.',
+      )
+      return
+    }
+
+    setExportError(null)
+    setIsExportingPdf(true)
+
+    try {
+      const pdfBlob = await exportTailoredResumePdf(resumeId, payload)
+      if (!(pdfBlob instanceof Blob) || pdfBlob.size === 0) {
+        throw new Error('Received an empty PDF document from the server.')
+      }
+
+      const objectUrl = URL.createObjectURL(pdfBlob)
+      try {
+        const anchor = document.createElement('a')
+        anchor.href = objectUrl
+        anchor.download = 'tailored_resume.pdf'
+        anchor.rel = 'noopener'
+        document.body.appendChild(anchor)
+        anchor.click()
+        document.body.removeChild(anchor)
+      } finally {
+        URL.revokeObjectURL(objectUrl)
+      }
+    } catch (err) {
+      const parsed = await extractBlobApiErrorMessage(
+        err,
+        'Unable to export tailored resume PDF. Please try again.',
+      )
+      setExportError(parsed.message)
+    } finally {
+      setIsExportingPdf(false)
+    }
+  }
+
+  const handlePersistVersion = async (mode: 'new' | 'update') => {
+    if (!draft || !isResumeIdValid || isSavingVersion) return
+
+    const exportDraft = buildPdfExportPayload(draft)
+    const hasRenderableContent = Boolean(
+      exportDraft.summary ||
+        exportDraft.technical_skills.length ||
+        exportDraft.soft_skills.length ||
+        exportDraft.work_experience.length ||
+        exportDraft.internships.length ||
+        exportDraft.projects.length ||
+        exportDraft.education ||
+        exportDraft.certifications,
+    )
+    if (!hasRenderableContent) {
+      setSaveError(
+        'Cannot save an empty resume version. Keep or add at least one populated section.',
+      )
+      return
+    }
+
+    setSaveError(null)
+    setSaveSuccess(null)
+    setIsSavingVersion(true)
+
+    const versionPayload = {
+      draft: exportDraft,
+      job_title: jobTitle.trim() || null,
+      company_name: companyName.trim() || null,
+      job_description_snapshot: jdInput.trim() || null,
+      ats_score: atsScore,
+      review_status: draft.reviewStatus,
+    }
+
+    try {
+      if (mode === 'update' && loadedSavedVersion) {
+        const res = await updateResumeVersion(
+          resumeId,
+          loadedSavedVersion.id,
+          versionPayload,
+        )
+        setLoadedSavedVersion(res.data)
+        setSaveSuccess({
+          versionNumber: res.data.version_number,
+          reviewStatus: res.data.review_status,
+          isUpdate: true,
+        })
+      } else {
+        const res = await saveResumeVersion(resumeId, versionPayload)
+        setSaveSuccess({
+          versionNumber: res.data.version_number,
+          reviewStatus: res.data.review_status,
+          isUpdate: false,
+        })
+        if (loadedSavedVersion) {
+          setLoadedSavedVersion(res.data)
+          setSearchParams({ versionId: res.data.id }, { replace: true })
+        }
+      }
+    } catch (err) {
+      const parsed = extractApiErrorMessage(
+        err,
+        'Unable to save resume version. Please try again.',
+      )
+      setSaveError(parsed.message)
+    } finally {
+      setIsSavingVersion(false)
+    }
   }
 
   const handleBackNavigation = () => {
@@ -235,7 +491,13 @@ export function TailoredResumePreviewPage() {
     triggerManualTailor(resumeId, jdInput)
   }
 
-  const headerContext = [jobTitle, companyName].filter(Boolean).join(' · ')
+  const headerContext = [
+    loadedSavedVersion ? `Version v${loadedSavedVersion.version_number}` : null,
+    jobTitle,
+    companyName,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div className="space-y-6">
@@ -264,7 +526,20 @@ export function TailoredResumePreviewPage() {
               Back to Analyze
             </Button>
 
-            {draft && originalTailoring && (
+            {isResumeIdValid && (
+              <Link
+                to={`/resumes/${resumeId}/versions`}
+                className={getButtonClassName({
+                  variant: 'outline',
+                  size: 'md',
+                })}
+              >
+                <History className="h-4 w-4" />
+                <span>Version History</span>
+              </Link>
+            )}
+
+            {draft && (originalTailoring || loadedSavedVersion) && (
               <>
                 <Button
                   variant="outline"
@@ -280,7 +555,7 @@ export function TailoredResumePreviewPage() {
                   variant={
                     draft.reviewStatus === 'approved_by_user'
                       ? 'secondary'
-                      : 'primary'
+                      : 'outline'
                   }
                   size="md"
                   leftIcon={<CheckCircle2 className="h-4 w-4" />}
@@ -289,6 +564,62 @@ export function TailoredResumePreviewPage() {
                   {draft.reviewStatus === 'approved_by_user'
                     ? 'Review Confirmed'
                     : 'Confirm Review'}
+                </Button>
+
+                {loadedSavedVersion ? (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      isLoading={isSavingVersion}
+                      disabled={isSavingVersion}
+                      leftIcon={<Save className="h-4 w-4" />}
+                      onClick={() => {
+                        void handlePersistVersion('update')
+                      }}
+                    >
+                      {isSavingVersion
+                        ? 'Updating Version...'
+                        : `Update Version v${loadedSavedVersion.version_number}`}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="md"
+                      disabled={isSavingVersion}
+                      leftIcon={<Save className="h-4 w-4" />}
+                      onClick={() => {
+                        void handlePersistVersion('new')
+                      }}
+                    >
+                      Save as New Version
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    isLoading={isSavingVersion}
+                    disabled={isSavingVersion}
+                    leftIcon={<Save className="h-4 w-4" />}
+                    onClick={() => {
+                      void handlePersistVersion('new')
+                    }}
+                  >
+                    {isSavingVersion ? 'Saving Version...' : 'Save Version'}
+                  </Button>
+                )}
+
+                <Button
+                  variant="primary"
+                  size="md"
+                  isLoading={isExportingPdf}
+                  disabled={isExportingPdf}
+                  leftIcon={<Download className="h-4 w-4" />}
+                  onClick={() => {
+                    void handleDownloadPdf()
+                  }}
+                >
+                  {isExportingPdf ? 'Generating PDF...' : 'Download PDF'}
                 </Button>
               </>
             )}
@@ -478,6 +809,79 @@ export function TailoredResumePreviewPage() {
                 You have unsaved edits in this preview session. Changes are not
                 permanently saved yet and will be lost if you leave or refresh.
               </span>
+            </div>
+          )}
+
+          {/* Version Save Success Banner */}
+          {saveSuccess && (
+            <div
+              role="status"
+              className="flex flex-col gap-2 rounded-xl border border-success/30 bg-success-soft/80 px-4 py-3 text-xs text-ink sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                <div>
+                  <p className="font-semibold">
+                    {saveSuccess.isUpdate
+                      ? `Updated Version v${saveSuccess.versionNumber} successfully.`
+                      : `Saved as Version v${saveSuccess.versionNumber}.`}
+                  </p>
+                  {saveSuccess.reviewStatus === 'pending_user_review' && (
+                    <p className="mt-0.5 text-ink-muted">
+                      Reminder: Review status remains Pending User Review until you
+                      explicitly confirm your edits.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Link
+                to={`/resumes/${resumeId}/versions`}
+                className={getButtonClassName({ variant: 'outline', size: 'sm' })}
+              >
+                View Version History
+              </Link>
+            </div>
+          )}
+
+          {/* Version Save Error Banner */}
+          {saveError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-xs text-ink"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" />
+                <span>{saveError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveError(null)}
+                aria-label="Dismiss save version error"
+                className="shrink-0 font-medium text-ink-muted hover:text-ink cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* PDF Export Error Banner */}
+          {exportError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-xs text-ink"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" />
+                <span>{exportError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportError(null)}
+                aria-label="Dismiss PDF export error"
+                className="shrink-0 font-medium text-ink-muted hover:text-ink cursor-pointer"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 

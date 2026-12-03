@@ -27,6 +27,9 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
   const isPreviewRoute =
     location.pathname.startsWith('/resumes/') &&
     location.pathname.endsWith('/preview')
+  const isVersionsRoute =
+    location.pathname.startsWith('/resumes/') &&
+    location.pathname.endsWith('/versions')
 
   const currentNavItem = SIDEBAR_NAV_ITEMS.find(
     (item) => item.path === location.pathname,
@@ -34,10 +37,14 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
 
   const headerTitle = isPreviewRoute
     ? 'Tailored Resume Preview'
-    : (currentNavItem?.label ?? 'Overview')
+    : isVersionsRoute
+      ? 'Version History'
+      : (currentNavItem?.label ?? 'Overview')
   const headerSubtitle = isPreviewRoute
     ? 'Review and refine your tailored resume draft'
-    : (currentNavItem?.subtitle ?? 'Manage your career materials')
+    : isVersionsRoute
+      ? 'Manage, compare, and export saved resume versions'
+      : (currentNavItem?.subtitle ?? 'Manage your career materials')
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {

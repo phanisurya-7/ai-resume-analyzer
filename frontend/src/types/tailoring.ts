@@ -113,5 +113,102 @@ export interface PreviewLocationState {
   jobDescriptionText?: string
   jobTitle?: string
   companyName?: string
+  atsScore?: number | null
   initialTailoring?: TailoredResumeData
+  versionId?: string
+}
+
+export interface PdfExperienceEntryPayload {
+  header: string
+  bullets: string[]
+}
+
+export interface PdfProjectPayload {
+  title: string
+  description: string
+  technologies: string[]
+}
+
+export interface PdfAdditionalSectionPayload {
+  heading: string
+  content: string
+}
+
+export interface TailoredResumePdfExportPayload {
+  candidate_name?: string | null
+  contact_info?: string[] | null
+  summary: string | null
+  technical_skills: string[]
+  soft_skills: string[]
+  work_experience: PdfExperienceEntryPayload[]
+  internships: PdfExperienceEntryPayload[]
+  projects: PdfProjectPayload[]
+  education: string | null
+  certifications: string | null
+  additional_sections?: PdfAdditionalSectionPayload[]
+}
+
+export interface ResumeVersionSavePayload {
+  draft: TailoredResumePdfExportPayload
+  job_title: string | null
+  company_name: string | null
+  job_description_snapshot: string | null
+  ats_score: number | null
+  review_status: ReviewStatus
+}
+
+export interface ResumeVersionSummary {
+  id: string
+  resume_document_id: string
+  version_number: number
+  job_title: string | null
+  company_name: string | null
+  ats_score: number | null
+  review_status: ReviewStatus
+  created_at: string
+  updated_at: string
+}
+
+export interface ResumeVersionListData {
+  resume_id: string
+  original_filename: string
+  source_file_available: boolean
+  total_versions: number
+  versions: ResumeVersionSummary[]
+}
+
+export interface ResumeVersionListResponse {
+  success: boolean
+  message: string
+  data: ResumeVersionListData
+}
+
+export interface ResumeVersionDetailData {
+  id: string
+  resume_document_id: string
+  version_number: number
+  job_title: string | null
+  company_name: string | null
+  job_description_snapshot: string | null
+  ats_score: number | null
+  review_status: ReviewStatus
+  draft: TailoredResumePdfExportPayload
+  created_at: string
+  updated_at: string
+}
+
+export interface ResumeVersionDetailResponse {
+  success: boolean
+  message: string
+  data: ResumeVersionDetailData
+}
+
+export interface ResumeVersionDeleteResponse {
+  success: boolean
+  message: string
+  data: {
+    resume_id: string
+    deleted_version_id: string
+    deleted_version_number: number
+  }
 }

@@ -23,6 +23,7 @@ def create_application() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Content-Disposition"],
     )
 
     @application.get(f"{settings.API_V1_PREFIX}/docs", include_in_schema=False)
