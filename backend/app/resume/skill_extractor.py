@@ -217,6 +217,26 @@ def _collect_skills(
     return extracted
 
 
+def match_skills_in_text(
+    text: str,
+) -> tuple[list[SkillDefinition], list[SkillDefinition]]:
+    """Return deduplicated technical and soft skill definitions matched in plain text."""
+    if not text or not text.strip():
+        return [], []
+
+    technical = [
+        item.definition
+        for item in _COMPILED_TECHNICAL_SKILLS
+        if item.pattern.search(text)
+    ]
+    soft = [
+        item.definition
+        for item in _COMPILED_SOFT_SKILLS
+        if item.pattern.search(text)
+    ]
+    return technical, soft
+
+
 def extract_skills_from_sections(
     sections: SectionDetectionResult | list[DetectedSection],
 ) -> SkillExtractionResult:

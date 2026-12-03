@@ -303,6 +303,74 @@ npm run dev
 | `422 Unprocessable Content` | Malformed non-UUID `resume_id`, or image-only/empty PDF with no extractable text |
 | `500 Internal Server Error` | Unexpected server error during resume analysis |
 
+### 7. Analyze Job Description
+- **Endpoint**: `POST /api/v1/job-descriptions/analyze`
+- **Request Body (`application/json`)**:
+  ```json
+  {
+    "job_description_text": "Required Skills: Python, FastAPI\nPreferred Skills: Docker\nResponsibilities:\n• Build REST APIs"
+  }
+  ```
+- **Validation Behavior**:
+  - Rejects missing, empty, or whitespace-only `job_description_text` with `422 Unprocessable Content`.
+  - Rejects descriptions exceeding `20,000` characters with `422 Unprocessable Content`.
+  - Does not persist job description text to disk or database.
+- **Parser Limitations**:
+  - Uses deterministic heading aliases, regular expressions, and the built-in skill dictionary (no external AI API calls).
+  - Skills not present in the dictionary and implicit/unwritten requirements are not inferred.
+  - Inline prose mixing required and preferred clauses on the same line without explicit preferred keywords defaults to required.
+
+#### Success Response (`200 OK`)
+```json
+{
+  "success": true,
+  "message": "Job description analyzed successfully",
+  "data": {
+    "normalized_text": "Required Skills: Python, FastAPI\nPreferred Skills: Docker\nResponsibilities:\n• Build REST APIs",
+    "character_count": 98,
+    "detected_sections": [
+      {
+        "section_name": "required_skills",
+        "heading": "Required Skills",
+        "content": "Python, FastAPI"
+      },
+      {
+        "section_name": "preferred_skills",
+        "heading": "Preferred Skills",
+        "content": "Docker"
+      },
+      {
+        "section_name": "responsibilities",
+        "heading": "Responsibilities",
+        "content": "• Build REST APIs"
+      }
+    ],
+    "required_technical_skills": [
+      {
+        "name": "Python",
+        "category": "programming_languages",
+        "requirement_level": "required",
+        "source_sections": ["required_skills", "responsibilities"]
+      }
+    ],
+    "preferred_technical_skills": [
+      {
+        "name": "Docker",
+        "category": "tools",
+        "requirement_level": "preferred",
+        "source_sections": ["preferred_skills"]
+      }
+    ],
+    "required_soft_skills": [],
+    "preferred_soft_skills": [],
+    "responsibilities": ["Build REST APIs"],
+    "experience_requirements": [],
+    "education_requirements": [],
+    "certification_requirements": []
+  }
+}
+```
+
 ---
 
 ## License
