@@ -1,6 +1,6 @@
 # System Architecture
 
-This document describes the implemented architecture of the **AI Resume Analyzer & Tailored Resume Generator** — a single-user, local-first full-stack web application.
+This document describes the implemented architecture of the **AI Resume Analyzer & Tailored Resume Generator** — a public, no-login full-stack web application supporting local SQLite development and PostgreSQL production deployments.
 
 ---
 
@@ -13,11 +13,13 @@ flowchart LR
     UI["React + Vite Frontend (TS, Tailwind)"] -->|"HTTP JSON & Binary Blob (/api/v1/*)"| API["FastAPI Backend"]
     API --> RES["Resume Engine (Upload, PyMuPDF, Sections, Skills, Analyzer)"]
     API --> JD["JD & Matching Engine (Parser, Matcher, ATS Scorer, Recommendations)"]
-    API --> TAILOR["Tailoring Engine (Fact-Preserving Rewrites)"]
+    API --> TAILOR["Tailoring Engine (Fact-Preserving + Optional Gemini)"]
+    API --> USAGE["Usage Guardrails (Proxy IP Limits, Daily AI Budget, Cache, Cleanup)"]
     API --> PDF["ReportLab PDF Generator (In-Memory BytesIO)"]
     API --> VER["Version Service (CRUD & Sequential Snapshots)"]
     RES -->|"UUID PDF files"| DISK["Private Upload Storage (backend/storage/uploads)"]
-    RES --> DB["SQLAlchemy + Alembic DB (SQLite default / PostgreSQL)"]
+    RES --> DB["SQLAlchemy + Alembic DB (SQLite dev / PostgreSQL prod)"]
+    USAGE --> DB
     VER --> DB
 ```
 
@@ -40,10 +42,17 @@ flowchart LR
 ## 3. Backend Architecture (`backend/app/`)
 
 - **`main.py` & `core/config.py`**:
-  - `Settings` (`pydantic-settings`) defaults `DEBUG=False`, `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"`, `MAX_UPLOAD_SIZE=5MB`, and explicit localhost CORS origins (`http://localhost:5173`, `http://127.0.0.1:5173`).
+  - `Settings` (`pydantic-settings`) defaults `DEBUG=False`, `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"`, `MAX_UPLOAD_SIZE=5MB`, `MAX_PDF_PAGES=15`, `MAX_EXTRACTED_TEXT_CHARS=100000`, `PDF_RETENTION_DAYS=0`, `AI_PROVIDER="none"`, `AI_DAILY_MAX_REQUESTS=50`, `AI_TAILOR_CACHE_TTL_SECONDS=3600`, `RATE_LIMIT_ENABLED=True`, and explicit localhost CORS origins (`http://localhost:5173`, `http://127.0.0.1:5173`).
+  - In `production`/`staging`, `RATE_LIMIT_ENABLED=True` enforces a non-placeholder `RATE_LIMIT_HASH_SALT` of at least `16` characters, and `TRUSTED_PROXY_HOPS > 0` requires non-empty `TRUSTED_PROXY_IPS`.
   - `CORSMiddleware` disables credentials (`allow_credentials=False`), restricts methods to `GET, POST, PUT, DELETE, OPTIONS`, restricts headers to `Content-Type, Accept`, and exposes `Content-Disposition` for PDF downloads.
   - A global unhandled exception handler returns a generic `500` JSON response without exposing stack traces, SQL, or disk paths.
 - **Domain Modules**:
+  - **`ai/`**: Provider abstraction (`AIProvider`, `DisabledAIProvider`, `GeminiProvider` using `google-genai`) loading `GEMINI_API_KEY` solely from backend `Settings` and exposing `usage_metadata` token counts without leaking raw SDK errors or secrets.
+  - **`usage/`**:
+    - `ip_resolver.py`: Trusted-proxy-aware client IPv4/IPv6 resolution (`TRUSTED_PROXY_IPS` CIDRs, right-to-left `X-Forwarded-For` validation) and HMAC-SHA256 hashing (`RATE_LIMIT_HASH_SALT`) so raw IPs are never persisted.
+    - `rate_limiter.py`: Database-backed UTC fixed-window rate limits (`60/min` general API across `/api/v1` excluding `/health` and docs; `10/hr` & `20/day` uploads; `10/hr` & `25/day` AI tailor), failing closed with HTTP `503` when DB storage is unavailable.
+    - `ai_budget.py` & `repository.py`: Atomic daily global Gemini request reservation (`AI_DAILY_MAX_REQUESTS`) releasing DB transactions before external SDK calls, best-effort `record_ai_token_usage()`, and SHA-256 payload caching (`AiTailorCache`, respecting `AI_TAILOR_CACHE_TTL_SECONDS` after rate-limit checks).
+    - `cleanup.py` & `cleanup_cli.py`: Manual/cron maintenance utilities (`python -m app.usage.cleanup_cli [--dry-run]`) to prune expired rate-limit/cache rows and stale PDFs (`PDF_RETENTION_DAYS > 0`) while preserving `AiDailyUsage` history, `ResumeDocument` rows, and all `ResumeVersion` source PDFs.
   - **`resume/`**: Chunked upload validation (`validators.py`: filename sanitization, `.pdf` check, `%PDF-` signature, PyMuPDF corruption/encryption validation, server UUID naming), page-by-page text extraction (`pdf_extractor.py`), rule-based 14-section detection (`section_detector.py`), word-boundary skill matching (`skill_extractor.py`), unified analysis (`analyzer.py`), and fast-lookup memory cache (`registry.py`).
   - **`job_description/`**: Deterministic JD parser (`parser.py`) classifying required vs. preferred technical/soft skills, responsibilities, experience, education, and certifications.
   - **`matching/`**: Set-based skill comparison, percentage metrics (`null` on zero denominators), and qualification comparisons (`matched`, `missing`, `not_verified`).
@@ -60,11 +69,13 @@ flowchart LR
 - **ORM Models (`backend/app/models/resume.py`)**:
   - `ResumeDocument` (`resume_documents`): Stores uploaded resume UUIDs, `original_filename`, `stored_filename`, `file_size`, `content_type`, `status`, atomic `next_version_number`, and timestamps.
   - `ResumeVersion` (`resume_versions`): Stores `resume_document_id` (FK with `ON DELETE CASCADE`), sequential unique `version_number`, `job_title`, `company_name`, `job_description_snapshot`, `ats_score`, structured edited `tailored_content` (`JSON().with_variant(JSONB, "postgresql")`), `review_status` (`pending_user_review` / `approved_by_user`), and timestamps.
+  - `AiDailyUsage`, `ApiRateLimitCounter`, & `AiTailorCache` (`backend/app/models/usage.py`): Atomic UTC usage ledger, HMAC-hashed fixed-window rate counters, and validated SHA-256 tailoring payload cache.
 - **Migrations (`backend/alembic/`)**:
-  - Revision `0001_resume_versions` creates both tables, check constraints, unique `(resume_document_id, version_number)` index, and creation-time indexes.
-  - Uses `render_as_batch=True` when targeting SQLite (`sqlite:///./storage/ai_resume_analyzer.db`) and native DDL + `JSONB` when targeting PostgreSQL (`postgresql+psycopg://...`).
-- **Source File Resilience**:
-  - Original uploaded PDF files in `backend/storage/uploads/` are never modified. If a temporary uploaded PDF is later removed from disk, saved `ResumeVersion` snapshots remain readable, editable, comparable, and exportable to PDF via ReportLab (`source_file_available: false`), while text-extraction routes clearly report the missing source file (`404`).
+  - Revisions `0001_resume_versions` and `0002_usage_tracking_cache` create all tables, check constraints, unique indexes, and expiration indexes.
+  - Uses `render_as_batch=True` when targeting SQLite (`sqlite:///./storage/ai_resume_analyzer.db`) and native DDL + `JSONB` when targeting PostgreSQL (`postgresql+psycopg://...`). PostgreSQL (such as Supabase Postgres) is recommended for multi-worker public deployments so rate limits, global daily Gemini budgets, cache rows, and saved versions synchronize across workers.
+- **Source File Resilience & Ephemeral Hosting Considerations**:
+  - Original uploaded PDF files in `backend/storage/uploads/` are never modified. When `PDF_RETENTION_DAYS > 0`, running `python -m app.usage.cleanup_cli` only removes stale PDFs with `0` saved versions (and old orphaned `.pdf` files) after verifying DB references, never deleting `ResumeDocument` or `ResumeVersion` rows.
+  - On hosting platforms with ephemeral local filesystems, `UPLOAD_DIR` resets on redeploy unless backed by a persistent volume. Keeping persistent resume data in an external PostgreSQL database ensures saved `ResumeVersion` snapshots remain readable, editable, comparable, and exportable (`source_file_available: false`).
 
 ---
 

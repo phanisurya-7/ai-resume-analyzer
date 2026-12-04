@@ -1,11 +1,12 @@
 # Security Policy
 
-## Architectural Scope & Intended Usage
+## Architectural Scope & Access Model
 
-**AI Resume Analyzer** is designed strictly as a **single-user, local-first** application:
-- There is **no built-in user authentication, login, session system, JWT, or multi-user authorization**.
-- UUID identifiers (`resume_id`, `version_id`) identify records within your local workspace and **do not** provide access control or tenant isolation.
-- By default, backend development settings bind to localhost (`127.0.0.1`), default `DEBUG` to `False`, and restrict CORS origins to `http://localhost:5173` and `http://127.0.0.1:5173` with `allow_credentials=False`.
+**AI Resume Analyzer** intentionally operates **without built-in user authentication, accounts, session cookies, or multi-tenant authorization**:
+- For local single-user development, SQLite persistence (`sqlite:///./storage/ai_resume_analyzer.db`) keeps all uploads, versions, and usage tables on your machine.
+- For public portfolio deployment (no login), backend abuse/cost protections (upload/text caps, trusted-proxy IP rate limiting, global daily Gemini request quotas, SHA-256 tailoring cache, and manual/cron cleanup) protect shared backend resources.
+- UUID identifiers (`resume_id`, `version_id`) address resources cleanly and **do not** serve as secret access controls across untrusted users.
+- By default, backend settings bind locally, set `DEBUG=False`, disable CORS credentials (`allow_credentials=False`), and restrict origins to `FRONTEND_URL` / `CORS_ORIGINS`.
 
 ---
 
@@ -18,22 +19,23 @@ Resumes, job descriptions, and saved versions often contain **Personally Identif
 2. **Local Storage Security**:
    - Uploaded PDFs are validated (`.pdf` extension, `%PDF-` signature, `5 MB` limit, PyMuPDF parsing, password-encrypted PDF rejection) and stored under server-generated UUID filenames in `backend/storage/uploads/` outside static frontend assets.
    - Exported PDFs are rendered in memory using ReportLab (`xml.sax.saxutils.escape` applied to all user text) and streamed directly without persisting output PDFs to disk.
-3. **Database Credentials**:
-   - If switching from default SQLite to PostgreSQL, supply credentials exclusively via `DATABASE_URL` in your local `backend/.env` file.
+3. **Database & Backend Secret Hygiene**:
+   - Store `DATABASE_URL`, `GEMINI_API_KEY`, and `RATE_LIMIT_HASH_SALT` exclusively in backend environment variables (never in `frontend/.env`, API responses, or logs).
+   - `RATE_LIMIT_ENABLED=true` requires a non-placeholder `RATE_LIMIT_HASH_SALT` (`>= 16` chars) when `ENVIRONMENT` is `production`, `prod`, or `staging`; raw client IPs are hashed with HMAC-SHA256 before persistence.
+   - Stale-upload cleanup (`PDF_RETENTION_DAYS=0` by default) rejects symlinks and path traversal, preserves all `ResumeVersion` records and any linked source PDFs, and runs only via manual/cron execution (`python -m app.usage.cleanup_cli [--dry-run]`).
 
 ---
 
-## Self-Hosting / Public Deployment Warning
+## Public Deployment Requirements
 
-**Do NOT expose the FastAPI backend directly to the public internet or untrusted networks.**
-
-Because there is no built-in authentication:
-- Anyone who can reach the API can upload PDFs (consuming CPU/disk), read/modify/delete records if UUIDs are known, or trigger PDF parsing/export.
-- If you choose to self-host remotely, place the backend and frontend behind:
-  - External authentication (e.g., reverse-proxy Basic/SSO auth, VPN, or SSH tunnel),
-  - HTTPS/TLS termination,
-  - Network/firewall isolation, and
-  - Request rate limiting and proxy body-size limits.
+If hosting ResumeAI publicly without login (e.g., as a portfolio demo) or privately self-hosting:
+- **PostgreSQL / Multi-Worker Consistency**: Use PostgreSQL (such as Supabase Postgres) instead of local SQLite when running multiple workers or container instances so rate limits, global daily Gemini quotas, cache entries, and saved versions remain consistent.
+- **Trusted Proxy Headers**: Set `TRUSTED_PROXY_IPS` (explicit reverse-proxy IPs/CIDRs) and `TRUSTED_PROXY_HOPS` so `X-Forwarded-For` cannot be spoofed directly by clients; malformed forwarded headers are rejected with HTTP `400`.
+- **Rate Limits & AI Cost Guardrails**:
+  - Defaults: `60/min` general `/api/v1` API, `10/hr` & `20/day` uploads (`5 MB`, `15` pages, `100,000` extracted chars), `10/hr` & `25/day` AI tailor, `MAX_AI_BULLETS_PER_REQUEST=25`, `AI_DAILY_MAX_REQUESTS=50`, `AI_TAILOR_CACHE_TTL_SECONDS=3600`.
+  - Rate limit checks fail closed (`HTTP 503`) if the database is unavailable; daily Gemini budget exhaustion or DB usage unavailability safely skips Gemini and falls back deterministically without leaking secrets or crashing.
+- **Infrastructure Controls**: Serve strictly over HTTPS/TLS with proxy upload-body limits (`>= 5 MB`) and restrict `CORS_ORIGINS` / `FRONTEND_URL` to your exact deployed frontend origin. If strict privacy/access control is required, place the deployment behind external authentication (reverse-proxy SSO/Basic auth or VPN).
+- **Ephemeral Hosting Disks**: Ephemeral container filesystems discard `UPLOAD_DIR` on restarts unless a persistent volume is configured; store `ResumeDocument`/`ResumeVersion` rows in PostgreSQL so saved versions remain intact even when uploaded PDFs are removed.
 
 ---
 

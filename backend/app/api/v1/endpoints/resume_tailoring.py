@@ -1,5 +1,6 @@
 """Resume content tailoring and PDF export endpoints."""
 
+import hashlib
 import logging
 from pathlib import Path
 from uuid import UUID
@@ -12,8 +13,10 @@ from fastapi import (
     Response,
     status,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.ai import GeminiProvider, get_ai_provider
 from app.api.v1.resume_helpers import (
     _extract_optional_header_contact,
     _resolve_and_extract_resume,
@@ -21,11 +24,21 @@ from app.api.v1.resume_helpers import (
     get_upload_dir,
 )
 from app.api.v1.schemas import ErrorDetailResponse
+from app.core.config import settings
 from app.db.session import get_optional_db
 from app.pdf_generation.generator import PDFGenerationError, generate_tailored_resume_pdf
 from app.pdf_generation.schemas import TailoredResumePdfExportRequest
 from app.tailoring.engine import tailor_resume
 from app.tailoring.schemas import TailoredResumeResponse, TailorResumeRequest
+from app.usage import (
+    TAILOR_CACHE_SCHEMA_VERSION,
+    TailoringExecutionState,
+    UsagePersistenceError,
+    build_tailor_cache_key,
+    enforce_ai_rate_limit,
+    get_cached_tailoring,
+    set_cached_tailoring,
+)
 from app.versions.service import get_persisted_resume_document
 
 logger = logging.getLogger(__name__)
@@ -33,10 +46,50 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _build_tailor_request_cache_key(
+    *,
+    resume_id: str,
+    filename: str,
+    extracted_text: str,
+    normalized_jd_text: str,
+) -> str:
+    """Build SHA-256 tailoring cache key incorporating content, JD, provider, model, and version."""
+    content_fingerprint = hashlib.sha256(
+        f"{filename}|{extracted_text}".encode("utf-8")
+    ).hexdigest()
+    provider = get_ai_provider()
+    model_name = provider.model if isinstance(provider, GeminiProvider) else "deterministic"
+    return build_tailor_cache_key(
+        resume_id=resume_id,
+        job_description_text=normalized_jd_text,
+        ai_provider=provider.provider_name,
+        model=model_name,
+        resume_content_fingerprint=content_fingerprint,
+        prompt_version=TAILOR_CACHE_SCHEMA_VERSION,
+    )
+
+
+def _end_clean_read_transaction(db: Session) -> None:
+    """Close idle read-only transactions promptly before external work."""
+    try:
+        if db.in_transaction() and not (db.new or db.dirty or db.deleted):
+            db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+
+
+def _rollback_quietly(db: Session) -> None:
+    try:
+        db.rollback()
+    except SQLAlchemyError:
+        pass
+
+
 @router.post(
     "/{resume_id}/tailor",
     response_model=TailoredResumeResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(enforce_ai_rate_limit)],
     summary="Generate tailored resume content for a target job description",
     description=(
         "Reuses PDF extraction, resume analysis, JD parsing, and matching to create "
@@ -64,12 +117,51 @@ def tailor_uploaded_resume(
         db=db,
     )
 
+    cache_key = _build_tailor_request_cache_key(
+        resume_id=str(resume_id),
+        filename=resume_analysis.filename,
+        extracted_text=extraction.raw_text,
+        normalized_jd_text=jd_analysis.normalized_text,
+    )
+
+    if db is not None:
+        _end_clean_read_transaction(db)
+        try:
+            cached = get_cached_tailoring(db, cache_key=cache_key)
+        except UsagePersistenceError:
+            logger.warning("Tailoring cache lookup failed; continuing without cache.")
+            _rollback_quietly(db)
+            cached = None
+        else:
+            _end_clean_read_transaction(db)
+            if cached is not None:
+                return TailoredResumeResponse(
+                    success=True,
+                    message="Resume tailored successfully for target job description",
+                    data=cached,
+                )
+
+    execution_state = TailoringExecutionState()
     tailored = tailor_resume(
         resume_analysis=resume_analysis,
         job_description_analysis=jd_analysis,
         matching_result=match_result,
         extracted_text=extraction.raw_text,
+        db=db,
+        execution_state=execution_state,
     )
+
+    if db is not None and execution_state.is_cacheable:
+        try:
+            set_cached_tailoring(
+                db,
+                cache_key=cache_key,
+                payload=tailored,
+                ttl_seconds=settings.AI_TAILOR_CACHE_TTL_SECONDS,
+            )
+        except UsagePersistenceError:
+            logger.warning("Tailoring cache write failed; returning generated output.")
+            _rollback_quietly(db)
 
     return TailoredResumeResponse(
         success=True,

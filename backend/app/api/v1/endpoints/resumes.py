@@ -41,6 +41,7 @@ from app.resume.schemas import (
 from app.resume.section_detector import detect_resume_sections
 from app.resume.skill_extractor import extract_skills_from_sections
 from app.resume.validators import ResumeUploadError, validate_and_store_resume
+from app.usage import enforce_upload_rate_limit
 from app.versions.service import persist_uploaded_resume_document
 
 router = APIRouter()
@@ -50,6 +51,7 @@ router = APIRouter()
     "/upload",
     response_model=ResumeUploadResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_upload_rate_limit)],
     summary="Upload a PDF resume",
     description=(
         "Securely validates and stores a PDF resume using a server-generated UUID "

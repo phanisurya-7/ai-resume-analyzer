@@ -2,6 +2,9 @@
 
 import re
 
+from sqlalchemy.orm import Session
+
+from app.ai import AIProvider
 from app.core.text_utils import (
     extract_bullet_body,
     is_bullet_line,
@@ -11,6 +14,7 @@ from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.schemas import ResumeMatchData
 from app.resume.schemas import DetectedSection, ExtractedSkill, ResumeAnalysisData
 from app.resume.skill_extractor import match_skills_in_text
+from app.tailoring.bullet_improver import improve_experience_entries
 from app.tailoring.schemas import (
     PreservedSectionItem,
     TailoredBullet,
@@ -19,9 +23,10 @@ from app.tailoring.schemas import (
     TailoredResumeData,
     TailoredSkillItem,
     TailoredSkillsSection,
-    TailoredSummary,
     TailoringStatus,
 )
+from app.tailoring.summary_generator import generate_professional_summary
+from app.usage import UNSET_DB, TailoringExecutionState
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -92,11 +97,27 @@ def _jd_skill_lookup(
 
 def _matched_jd_skills_in_text(text: str, jd_lookup: dict[str, str]) -> list[str]:
     tech_defs, soft_defs = match_skills_in_text(text)
-    matched: list[str] = []
+    required_matches: list[str] = []
+    preferred_matches: list[str] = []
     for defn in (*tech_defs, *soft_defs):
-        if defn.name.lower() in jd_lookup and defn.name not in matched:
-            matched.append(defn.name)
-    return matched
+        level = jd_lookup.get(defn.name.lower())
+        if level == "required" and defn.name not in required_matches:
+            required_matches.append(defn.name)
+        elif level == "preferred" and defn.name not in preferred_matches and defn.name not in required_matches:
+            preferred_matches.append(defn.name)
+    return [*required_matches, *preferred_matches]
+
+
+def _jd_relevance_score(
+    matched_skill_names: list[str],
+    jd_lookup: dict[str, str],
+) -> tuple[int, int, int]:
+    """Weight required JD skill matches (2x) above preferred matches (1x)."""
+    required_count = sum(
+        1 for name in matched_skill_names if jd_lookup.get(name.lower()) == "required"
+    )
+    preferred_count = len(matched_skill_names) - required_count
+    return (required_count * 2 + preferred_count, required_count, len(matched_skill_names))
 
 
 def _rewrite_bullet_safely(raw_bullet: str) -> tuple[str, bool, str]:
@@ -148,105 +169,6 @@ def _rewrite_bullet_safely(raw_bullet: str) -> tuple[str, bool, str]:
             )
 
     return cleaned, False, "Retained original wording; already direct and factual."
-
-
-def _tailor_summary(
-    resume_analysis: ResumeAnalysisData,
-    matching_result: ResumeMatchData,
-) -> TailoredSummary:
-    """Create a job-aligned summary strictly from verified resume content."""
-    existing_sec = _find_section(
-        resume_analysis, ("professional_summary", "career_objective")
-    )
-    matched_tech = [
-        m.name for m in matching_result.matched_skills if m.skill_type == "technical"
-    ]
-    matched_soft = [
-        m.name for m in matching_result.matched_skills if m.skill_type == "soft"
-    ]
-    matched_combined = [*matched_tech, *matched_soft]
-
-    if existing_sec is not None:
-        original_clean = _WHITESPACE_RE.sub(" ", existing_sec.content).strip()
-        sources = [existing_sec.section_name]
-
-        unmentioned_matched = [
-            name
-            for name in matched_combined
-            if name.lower() not in original_clean.lower()
-        ]
-        if unmentioned_matched:
-            highlighted = ", ".join(unmentioned_matched[:6])
-            for m in matching_result.matched_skills:
-                if m.name in unmentioned_matched[:6]:
-                    for src in m.resume_evidence_sections:
-                        if src not in sources:
-                            sources.append(src)
-            tailored = (
-                f"{original_clean.rstrip('.')}."
-                f" Verified job-aligned capabilities include {highlighted}."
-            )
-            return TailoredSummary(
-                original_text=existing_sec.content,
-                tailored_text=tailored,
-                status="rewritten",
-                source_sections=sources,
-                change_explanation=(
-                    "Appended verified job-matching skills from the candidate's resume "
-                    "without adding unverified claims or years."
-                ),
-                requires_user_review=True,
-            )
-
-        return TailoredSummary(
-            original_text=existing_sec.content,
-            tailored_text=original_clean,
-            status="retained",
-            source_sections=sources,
-            change_explanation=(
-                "Retained original summary; existing text already reflects verified "
-                "job-aligned strengths."
-            ),
-            requires_user_review=True,
-        )
-
-    # No explicit summary/objective in resume: construct only if verified skills exist.
-    verified_skills = matched_combined or [
-        s.name for s in resume_analysis.technical_skills[:6]
-    ]
-    if not verified_skills:
-        return TailoredSummary(
-            original_text=None,
-            tailored_text=None,
-            status="insufficient_evidence",
-            source_sections=[],
-            change_explanation=(
-                "No summary section or verified skills were found in the resume; "
-                "summary generation skipped to avoid fabrication."
-            ),
-            requires_user_review=True,
-        )
-
-    skill_sources: list[str] = []
-    for skill_obj in (*resume_analysis.technical_skills, *resume_analysis.soft_skills):
-        if skill_obj.name in verified_skills[:6]:
-            for src in skill_obj.source_sections:
-                if src not in skill_sources:
-                    skill_sources.append(src)
-
-    skills_phrase = ", ".join(verified_skills[:6])
-    drafted = f"Candidate with verified background in {skills_phrase}."
-    return TailoredSummary(
-        original_text=None,
-        tailored_text=drafted,
-        status="rewritten",
-        source_sections=skill_sources,
-        change_explanation=(
-            "Generated a concise factual summary using only verified skills extracted "
-            "from the resume, with no invented years or achievements."
-        ),
-        requires_user_review=True,
-    )
 
 
 def _tailor_skills(
@@ -364,10 +286,10 @@ def _tailor_experience(
                 [current_header or "", *(b.tailored_text for b in current_bullets)]
             )
             entry_matched = _matched_jd_skills_in_text(entry_text, jd_lookup)
-            # Sort bullets within each role by JD skill match count while keeping ties in order.
+            # Sort bullets within each role by weighted required/preferred JD alignment.
             sorted_bullets = sorted(
                 current_bullets,
-                key=lambda b: len(b.matched_jd_skills),
+                key=lambda b: _jd_relevance_score(b.matched_jd_skills, jd_lookup),
                 reverse=True,
             )
             entries.append(
@@ -420,8 +342,11 @@ def _tailor_experience(
     if not entries:
         return "insufficient_evidence", []
 
-    # Prioritize experience entries with higher JD skill alignment, preserving ties.
-    entries.sort(key=lambda e: len(e.matched_jd_skills), reverse=True)
+    # Prioritize experience entries with higher weighted JD skill alignment, preserving ties.
+    entries.sort(
+        key=lambda e: _jd_relevance_score(e.matched_jd_skills, jd_lookup),
+        reverse=True,
+    )
     return ("rewritten" if any_rewritten else "retained"), entries
 
 
@@ -515,7 +440,10 @@ def _tailor_projects(
     if not items:
         return "insufficient_evidence", []
 
-    items.sort(key=lambda p: len(p.matched_jd_skills), reverse=True)
+    items.sort(
+        key=lambda p: _jd_relevance_score(p.matched_jd_skills, jd_lookup),
+        reverse=True,
+    )
     return ("rewritten" if any_rewritten else "retained"), items
 
 
@@ -552,28 +480,97 @@ def tailor_resume(
     job_description_analysis: JobDescriptionAnalysisData,
     matching_result: ResumeMatchData,
     extracted_text: str | None = None,
+    *,
+    ai_provider: AIProvider | None = None,
+    db: Session | object | None = UNSET_DB,
+    execution_state: TailoringExecutionState | None = None,
 ) -> TailoredResumeData:
-    """Create a deterministic, fact-preserving tailored resume draft for a target JD."""
+    """Create a fact-preserving tailored resume draft for a target JD."""
     _ = extracted_text  # Reserved for consistent signature across orchestration layers.
     jd_lookup = _jd_skill_lookup(job_description_analysis)
 
-    summary = _tailor_summary(resume_analysis, matching_result)
+    summary = generate_professional_summary(
+        resume_analysis=resume_analysis,
+        job_description_analysis=job_description_analysis,
+        matching_result=matching_result,
+        ai_provider=ai_provider,
+        db=db,
+        execution_state=execution_state,
+    )
     skills = _tailor_skills(resume_analysis, matching_result, jd_lookup)
-    exp_status, exp_entries = _tailor_experience(resume_analysis, jd_lookup)
+    det_exp_status, det_exp_entries = _tailor_experience(resume_analysis, jd_lookup)
+    if det_exp_entries:
+        exp_status, exp_entries = improve_experience_entries(
+            det_exp_entries,
+            job_description_analysis=job_description_analysis,
+            matching_result=matching_result,
+            ai_provider=ai_provider,
+            db=db,
+            execution_state=execution_state,
+        )
+    else:
+        exp_status, exp_entries = det_exp_status, det_exp_entries
     proj_status, projects = _tailor_projects(resume_analysis, jd_lookup)
     education = _preserve_factual_section(resume_analysis, "education", "Education")
     certifications = _preserve_factual_section(
         resume_analysis, "certifications", "Certifications"
     )
 
+    missing_skill_names = [m.name for m in matching_result.missing_skills]
+    unverified_requirements = [
+        q.requirement_text
+        for q in matching_result.qualification_comparisons
+        if q.status == "not_verified"
+    ]
+
+    total_exp_bullets = sum(len(entry.bullets) for entry in exp_entries)
+    bullet_explanations = [
+        bullet.change_explanation for entry in exp_entries for bullet in entry.bullets
+    ]
+    if any("exceeded the configured limit of" in exp for exp in bullet_explanations):
+        exp_explanation = (
+            f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "
+            f"({total_exp_bullets} bullet(s)) cleanly; AI bullet improvement was skipped because "
+            "the bullet limit was exceeded and deterministic fallback was applied."
+        )
+    elif any("daily budget was exhausted" in exp for exp in bullet_explanations):
+        exp_explanation = (
+            f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "
+            f"({total_exp_bullets} bullet(s)); AI generation was skipped because the daily "
+            "budget was exhausted and deterministic fallback was applied."
+        )
+    elif any("usage could not be verified" in exp for exp in bullet_explanations):
+        exp_explanation = (
+            f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "
+            f"({total_exp_bullets} bullet(s)); AI generation was unavailable because usage "
+            "could not be verified and deterministic fallback was applied."
+        )
+    else:
+        exp_explanation = (
+            f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "
+            "with fact preservation."
+        )
+
     change_explanations: list[str] = [
         f"Summary ({summary.status}): {summary.change_explanation}",
         f"Skills ({skills.status}): {skills.change_explanation}",
-        f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) with fact preservation.",
+        exp_explanation,
         f"Projects ({proj_status}): Prioritized {len(projects)} project(s) by job relevance.",
         f"Education ({education.status}): {education.change_explanation}",
         f"Certifications ({certifications.status}): {certifications.change_explanation}",
     ]
+    if missing_skill_names:
+        change_explanations.append(
+            "Missing JD skills excluded (not added to resume): "
+            + ", ".join(missing_skill_names)
+            + "."
+        )
+    if unverified_requirements:
+        change_explanations.append(
+            "Unverified JD requirements (not inferred): "
+            + "; ".join(unverified_requirements[:5])
+            + "."
+        )
 
     source_evidence_sections: list[str] = []
     for sec_list in (

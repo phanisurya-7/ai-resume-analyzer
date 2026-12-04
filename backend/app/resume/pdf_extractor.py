@@ -7,6 +7,7 @@ from pathlib import Path
 import pymupdf
 from fastapi import status
 
+from app.core.config import settings
 from app.resume.schemas import ExtractedResumeMetadata, ResumeExtractionResult
 
 logger = logging.getLogger(__name__)
@@ -67,18 +68,29 @@ def normalize_extracted_text(raw_text: str) -> str:
 def extract_text_from_pdf(
     file_path: str | Path,
     filename: str | None = None,
+    *,
+    max_pages: int | None = None,
+    max_extracted_chars: int | None = None,
 ) -> ResumeExtractionResult:
     """Extract normalized plain text and page metadata from a stored PDF resume.
 
     Args:
         file_path: Path to the stored PDF resume on disk.
         filename: Optional display filename to attach to the extraction result.
+        max_pages: Optional override for ``MAX_PDF_PAGES``.
+        max_extracted_chars: Optional override for ``MAX_EXTRACTED_TEXT_CHARS``.
 
     Returns:
         ``ResumeExtractionResult`` containing normalized text and page/character counts.
     """
     target_path = Path(file_path)
     display_name = filename or target_path.name
+    page_limit = max_pages if max_pages is not None else settings.MAX_PDF_PAGES
+    char_limit = (
+        max_extracted_chars
+        if max_extracted_chars is not None
+        else settings.MAX_EXTRACTED_TEXT_CHARS
+    )
 
     if not target_path.exists() or not target_path.is_file():
         raise PDFExtractionError(
@@ -108,9 +120,15 @@ def extract_text_from_pdf(
                 status.HTTP_400_BAD_REQUEST,
                 "PDF document contains no pages.",
             )
+        if page_count > page_limit:
+            raise PDFExtractionError(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                f"PDF exceeds the maximum allowed limit of {page_limit} pages.",
+            )
 
         page_texts: list[str] = []
         has_images = False
+        accumulated_chars = 0
 
         for page_index in range(page_count):
             page = document.load_page(page_index)
@@ -120,6 +138,12 @@ def extract_text_from_pdf(
             raw_page_text = page.get_text("text", sort=True)
             normalized_page = normalize_extracted_text(raw_page_text)
             if normalized_page:
+                accumulated_chars += len(normalized_page) + (2 if page_texts else 0)
+                if accumulated_chars > char_limit:
+                    raise PDFExtractionError(
+                        status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        f"Extracted resume text exceeds the maximum allowed limit of {char_limit} characters.",
+                    )
                 page_texts.append(normalized_page)
 
         combined_text = normalize_extracted_text("\n\n".join(page_texts))
@@ -132,6 +156,11 @@ def extract_text_from_pdf(
             raise PDFExtractionError(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "PDF document contains no extractable text.",
+            )
+        if len(combined_text) > char_limit:
+            raise PDFExtractionError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"Extracted resume text exceeds the maximum allowed limit of {char_limit} characters.",
             )
 
         return ResumeExtractionResult(

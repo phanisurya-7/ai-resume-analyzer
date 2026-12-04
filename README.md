@@ -56,19 +56,21 @@ ai-resume-analyzer/
 │   ├── .env.example
 │   └── package.json
 ├── backend/
-│   ├── alembic/               # Alembic environment & initial persistence migration (0001_resume_versions)
+│   ├── alembic/               # Alembic migrations (0001_resume_versions, 0002_usage_tracking_cache)
 │   ├── app/
+│   │   ├── ai/                # Provider abstraction & Google Gemini adapter (backend-only)
 │   │   ├── api/v1/endpoints/  # health, resumes (+ versions & PDF export), job_descriptions
 │   │   ├── ats/               # Explainable deterministic ATS-style scoring engine
 │   │   ├── core/              # Environment-driven Pydantic Settings
 │   │   ├── db/                # SQLAlchemy Base, engine builder, and session dependencies
 │   │   ├── job_description/   # Deterministic JD parser & schemas
 │   │   ├── matching/          # Resume-to-JD skill & qualification matcher
-│   │   ├── models/            # SQLAlchemy ResumeDocument & ResumeVersion models
+│   │   ├── models/            # ResumeDocument, ResumeVersion, ApiRateLimitCounter, AiDailyUsage, AiTailorCache
 │   │   ├── pdf_generation/    # ReportLab A4 PDF generator & strict schemas
 │   │   ├── recommendations/   # Evidence-based improvement engine
 │   │   ├── resume/            # Upload validator, PyMuPDF extractor, section detector, skill extractor, analyzer
-│   │   ├── tailoring/         # Fact-preserving resume tailoring engine
+│   │   ├── tailoring/         # Fact-preserving tailoring engine (+ optional Gemini summary & bullets)
+│   │   ├── usage/             # Trusted-proxy IP hashing, DB rate limits, daily AI budget, cache & cleanup CLI
 │   │   ├── versions/          # Persistent version CRUD services & schemas
 │   │   └── main.py            # FastAPI factory, hardened CORS, and safe 500 error handler
 │   ├── tests/                 # Automated Pytest suite
@@ -189,25 +191,55 @@ Copy [backend/.env.example](backend/.env.example) to `backend/.env`. Never commi
 | `FRONTEND_URL` | `"http://localhost:5173"` | Primary allowed frontend origin |
 | `CORS_ORIGINS` | `"http://localhost:5173,http://127.0.0.1:5173"` | Comma-separated allowed CORS origins |
 | `MAX_UPLOAD_SIZE` | `5242880` | Max resume PDF upload size (`5 MB`) |
+| `MAX_PDF_PAGES` | `15` | Max PDF page count accepted on upload and extraction |
+| `MAX_EXTRACTED_TEXT_CHARS` | `100000` | Max extracted text character limit per PDF |
+| `MAX_REGISTRY_ENTRIES` | `500` | Max in-memory resume metadata entries before FIFO eviction |
 | `ALLOWED_FILE_EXTENSIONS` | `".pdf"` | Allowed uploaded extensions |
 | `UPLOAD_DIR` | `"storage/uploads"` | Private upload directory (auto-created at upload time) |
+| `PDF_RETENTION_DAYS` | `0` | Abandoned PDF cleanup threshold in days (`0` disables deletion; e.g., `7` or `30` in production) |
 | `DATABASE_URL` | `"sqlite:///./storage/ai_resume_analyzer.db"` | Database connection URL |
-| `AI_PROVIDER` | `"none"` | Optional placeholder (all core analysis runs deterministically without external AI) |
+| `AI_PROVIDER` | `"none"` | `"none"` (deterministic offline mode) or `"gemini"` |
+| `GEMINI_API_KEY` | `""` | Backend-only secret for Google Gemini API access (`SecretStr`; never in frontend) |
+| `GEMINI_MODEL` | `"gemini-2.5-flash"` | Gemini model identifier |
+| `AI_REQUEST_TIMEOUT` | `15` | Timeout in seconds (`0 < timeout <= 120`) for Gemini calls |
+| `MAX_AI_BULLETS_PER_REQUEST` | `25` | Max experience bullets sent to Gemini per `/tailor` request |
+| `AI_DAILY_MAX_REQUESTS` | `50` | Global daily UTC Gemini request cap enforced across all workers |
+| `AI_TAILOR_CACHE_TTL_SECONDS` | `3600` | TTL for validated SHA-256 tailoring cache entries (`AiTailorCache`) |
+| `RATE_LIMIT_ENABLED` | `true` | Enables database-backed per-IP fixed-window rate limiting |
+| `RATE_LIMIT_API_PER_IP_PER_MINUTE` | `60` | General API limit per IP per minute across `/api/v1` endpoints |
+| `RATE_LIMIT_UPLOAD_PER_IP_PER_HOUR` | `10` | Resume PDF upload limit per IP per hour |
+| `RATE_LIMIT_UPLOAD_PER_IP_PER_DAY` | `20` | Resume PDF upload limit per IP per day |
+| `RATE_LIMIT_AI_PER_IP_PER_HOUR` | `10` | AI tailoring endpoint limit per IP per hour |
+| `RATE_LIMIT_AI_PER_IP_PER_DAY` | `25` | AI tailoring endpoint limit per IP per day |
+| `TRUSTED_PROXY_IPS` | `""` | Comma-separated reverse-proxy IPs or CIDRs allowed to supply `X-Forwarded-For` |
+| `TRUSTED_PROXY_HOPS` | `0` | Trusted proxy hop count (`> 0` requires non-empty `TRUSTED_PROXY_IPS`) |
+| `RATE_LIMIT_HASH_SALT` | `""` | Backend-only HMAC-SHA256 salt for IP hashing (`>= 16` chars required in production/staging) |
 
-#### SQLite Default Setup
-By default, `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"` stores resume metadata and saved versions in `backend/storage/ai_resume_analyzer.db` with zero external database setup. Running `alembic upgrade head` inside `backend/` creates the directory and schema automatically.
+#### SQLite vs. PostgreSQL / Supabase
+- **Local Development (`SQLite`)**: `DATABASE_URL="sqlite:///./storage/ai_resume_analyzer.db"` provides zero-setup single-node persistence for `ResumeDocument`, `ResumeVersion`, `ApiRateLimitCounter`, `AiDailyUsage`, and `AiTailorCache`.
+- **Public Multi-Worker Deployment (`PostgreSQL` / `Supabase`)**: For public hosting across multiple workers or restarts, PostgreSQL (such as Supabase Postgres) is recommended so database-backed rate limits, global daily Gemini budgets, cache entries, and saved resume versions remain consistent atomically across workers:
+  ```env
+  DATABASE_URL="postgresql+psycopg://<username>:<password>@<host>:5432/postgres"
+  ```
+  Apply migrations from `backend/` via `alembic upgrade head`.
 
-#### Optional PostgreSQL Configuration
-To use PostgreSQL (or Supabase Postgres) instead of SQLite:
-1. Create an empty database (e.g., `ai_resume_analyzer`).
-2. Update `DATABASE_URL` in `backend/.env` using your own local/managed credentials (do **not** commit credentials):
-   ```env
-   DATABASE_URL="postgresql+psycopg://<username>:<password>@localhost:5432/ai_resume_analyzer"
-   ```
-3. Apply migrations from `backend/`:
-   ```bash
-   alembic upgrade head
-   ```
+#### Public AI Usage Controls & Graceful Fallback
+- **Backend-Only Gemini Key**: `GEMINI_API_KEY` is read exclusively by FastAPI (`Settings`) and never placed in `frontend/.env`, responses, or logs.
+- **Deterministic Core**: PDF extraction, skill matching, ATS scoring, qualification verification, and anti-fabrication guards always run deterministically in Python without Gemini.
+- **Global Budget & Duplicate Cache**: Each Gemini summary or bullet call atomically reserves `1` daily slot (`AI_DAILY_MAX_REQUESTS`), records verified `usage_metadata` token counts without open DB transactions during network calls, and caches valid responses in `AiTailorCache` for `AI_TAILOR_CACHE_TTL_SECONDS` (rate limits still execute before cache lookups).
+- **Graceful Degradation**: When `AI_PROVIDER="none"`, `AI_DAILY_MAX_REQUESTS` is exhausted, the usage database is unavailable, or Gemini fails, `/tailor` safely returns deterministic tailoring without failing requests.
+
+#### Maintenance Cleanup & Ephemeral Storage Considerations
+- **Default Retention (`PDF_RETENTION_DAYS=0`)**: Automatic PDF deletion is **disabled by default**. In public deployments, set `PDF_RETENTION_DAYS=7` or `30` to prune old abandoned uploads (and orphaned `.pdf` files older than the threshold) while **always preserving** all `ResumeVersion` rows, `ResumeDocument` rows, `AiDailyUsage` history, and any source PDF linked to one or more saved versions.
+- **Manual / Scheduled CLI Cleanup** (never runs on startup or per API request):
+  ```powershell
+  # From backend/ with venv active:
+  python -m app.usage.cleanup_cli --dry-run
+  python -m app.usage.cleanup_cli
+  # Override retention window explicitly:
+  python -m app.usage.cleanup_cli --retention-days 30
+  ```
+- **Ephemeral Disk Hosting**: Container platforms with ephemeral filesystems wipe `backend/storage/uploads/` on redeploy or restart unless mounted on a persistent volume. Keep your database hosted externally (e.g., PostgreSQL) so saved `ResumeVersion` drafts remain readable, editable, and exportable to PDF even if local source PDFs are gone.
 
 #### Database Migrations (`Alembic`)
 From `backend/` (with `.venv` activated):
@@ -865,9 +897,9 @@ Swagger UI is available at `http://localhost:8000/docs` and ReDoc at `http://loc
 
 ## Security Considerations
 
-- **Single-User, Local-First Model**: Built intentionally without login, user accounts, or multi-tenant authorization. UUIDs identify resources and do **not** act as user access controls.
-- **Sensitive Data Hygiene**: Resumes and databases contain personal information. Never commit `.env`, `*.db`/`*.sqlite*`, or `backend/storage/` files.
-- **Public Hosting Warning**: Do **not** expose the unauthenticated backend directly to the public internet. Public self-hosting requires external authentication (reverse-proxy auth or VPN), HTTPS, firewall isolation, and rate limiting. See [SECURITY.md](SECURITY.md) for full details and vulnerability reporting.
+- **No-Login Access Model**: Built intentionally without login, user accounts, or multi-tenant authorization. UUIDs identify resources and do **not** act as user access controls.
+- **Sensitive Data Hygiene**: Resumes and databases contain personal information. Never commit `.env`, `*.db`/`*.sqlite*`, API keys (`GEMINI_API_KEY`, `RATE_LIMIT_HASH_SALT`), or `backend/storage/` files.
+- **Public Portfolio Guardrails**: Public deployments should set a strong `RATE_LIMIT_HASH_SALT` (`>= 16` chars in production/staging), configure `TRUSTED_PROXY_IPS` / `TRUSTED_PROXY_HOPS` accurately for their reverse proxy, enforce `RATE_LIMIT_ENABLED=true` and `AI_DAILY_MAX_REQUESTS`, and optionally schedule `python -m app.usage.cleanup_cli` with `PDF_RETENTION_DAYS`. See [SECURITY.md](SECURITY.md) for details and vulnerability reporting.
 
 ---
 

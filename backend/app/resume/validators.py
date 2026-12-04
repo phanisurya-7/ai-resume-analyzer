@@ -87,8 +87,13 @@ def validate_pdf_magic_signature(header: bytes) -> None:
         )
 
 
-def validate_pdf_document(file_path: Path) -> None:
-    """Verify with PyMuPDF that the file is a readable, non-password-locked PDF."""
+def validate_pdf_document(
+    file_path: Path,
+    *,
+    max_pages: int | None = None,
+) -> None:
+    """Verify with PyMuPDF that the file is readable, unlocked, and within page bounds."""
+    page_limit = max_pages if max_pages is not None else settings.MAX_PDF_PAGES
     try:
         with pymupdf.open(file_path) as document:
             if not document.is_pdf:
@@ -109,6 +114,12 @@ def validate_pdf_document(file_path: Path) -> None:
                     "PDF document contains no readable pages.",
                 )
 
+            if document.page_count > page_limit:
+                raise ResumeUploadError(
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    f"PDF exceeds the maximum allowed limit of {page_limit} pages.",
+                )
+
             # Force PyMuPDF to resolve the first page tree to catch corrupted payloads.
             document.load_page(0)
     except ResumeUploadError:
@@ -126,6 +137,7 @@ async def validate_and_store_resume(
     upload_dir: Path | None = None,
     max_upload_size: int | None = None,
     allowed_extensions: list[str] | None = None,
+    max_pdf_pages: int | None = None,
 ) -> UploadedResumeData:
     """Validate an uploaded PDF resume and write it safely in chunks using a UUID name.
 
@@ -183,7 +195,7 @@ async def validate_and_store_resume(
         if not header_checked:
             validate_pdf_magic_signature(bytes(header_buffer))
 
-        validate_pdf_document(target_path)
+        validate_pdf_document(target_path, max_pages=max_pdf_pages)
 
         return UploadedResumeData(
             resume_id=resume_id,
