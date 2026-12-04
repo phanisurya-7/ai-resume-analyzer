@@ -49,6 +49,7 @@ class TailoringExecutionState:
     db_unavailable: bool = False
     provider_error: bool = False
     invalid_ai_output: bool = False
+    input_too_large: bool = False
 
     @property
     def is_cacheable(self) -> bool:
@@ -58,6 +59,7 @@ class TailoringExecutionState:
             or self.db_unavailable
             or self.provider_error
             or self.invalid_ai_output
+            or self.input_too_large
         )
 
 

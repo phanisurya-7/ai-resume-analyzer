@@ -30,10 +30,12 @@ import { Loading } from '../components/ui/Loading'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
 import {
+  type ParsedApiError,
   deleteResumeVersion,
   exportSavedVersionPdf,
   extractApiErrorMessage,
   extractBlobApiErrorMessage,
+  getApiErrorHeading,
   getResumeVersion,
   listResumeVersions,
 } from '../services/api'
@@ -43,6 +45,7 @@ import type {
   ResumeVersionSummary,
 } from '../types/tailoring'
 import { isValidUuid, triggerBlobDownload } from '../utils/fileDownload'
+import { setActiveResumeId } from '../utils/activeResumeContext'
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso)
@@ -63,10 +66,7 @@ export function ResumeVersionsPage() {
 
   const [listData, setListData] = useState<ResumeVersionListData | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(isResumeIdValid)
-  const [errorState, setErrorState] = useState<{
-    message: string
-    statusCode?: number
-  } | null>(null)
+  const [errorState, setErrorState] = useState<ParsedApiError | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const [downloadingVersionId, setDownloadingVersionId] = useState<string | null>(
@@ -136,6 +136,12 @@ export function ResumeVersionsPage() {
     setErrorState(null)
     void loadVersions()
   }, [isResumeIdValid, loadVersions])
+
+  useEffect(() => {
+    if (isResumeIdValid) {
+      setActiveResumeId(resumeId)
+    }
+  }, [isResumeIdValid, resumeId])
 
   useEffect(() => {
     if (!isResumeIdValid) return
@@ -295,11 +301,11 @@ export function ResumeVersionsPage() {
               </div>
               <div>
                 <h2 className="text-base font-semibold text-ink">
-                  {effectiveError.statusCode === 404
-                    ? 'Resume document not found'
-                    : effectiveError.statusCode === 422
-                      ? 'Invalid resume version request'
-                      : 'Unable to load version history'}
+                  {getApiErrorHeading(effectiveError, {
+                    defaultTitle: 'Unable to load version history',
+                    notFoundTitle: 'Resume document not found',
+                    validationTitle: 'Invalid resume version request',
+                  })}
                 </h2>
                 <p className="mt-1 text-sm text-ink-muted">
                   {effectiveError.message}

@@ -5,7 +5,12 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.ai import AIGenerationRequest, AIProvider, get_ai_provider
+from app.ai import (
+    MAX_AI_PROMPT_CHARS,
+    AIProvider,
+    build_validated_ai_request,
+    get_ai_provider,
+)
 from app.core.text_utils import clean_single_line
 from app.job_description.schemas import JobDescriptionAnalysisData
 from app.matching.schemas import ResumeMatchData
@@ -364,13 +369,30 @@ def generate_professional_summary(
         )
 
     prompt = _build_summary_prompt(resume_analysis, job_description_analysis, matching_result)
-    request = AIGenerationRequest(
+    request = build_validated_ai_request(
         prompt=prompt,
         system_instruction=_SUMMARY_SYSTEM_INSTRUCTION,
         temperature=0.2,
         max_output_tokens=300,
         response_mime_type="text/plain",
     )
+    if request is None:
+        logger.warning(
+            "AI summary skipped because prompt length (%d) exceeded limit (%d).",
+            len(prompt),
+            MAX_AI_PROMPT_CHARS,
+        )
+        if execution_state is not None:
+            execution_state.input_too_large = True
+        return deterministic.model_copy(
+            update={
+                "change_explanation": (
+                    f"{deterministic.change_explanation} "
+                    "(AI improvement was skipped because the request exceeded the supported input size; "
+                    "deterministic fallback applied.)"
+                )
+            }
+        )
 
     exec_outcome = execute_budgeted_ai_generation(
         provider=provider,

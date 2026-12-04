@@ -533,6 +533,12 @@ def tailor_resume(
             f"({total_exp_bullets} bullet(s)) cleanly; AI bullet improvement was skipped because "
             "the bullet limit was exceeded and deterministic fallback was applied."
         )
+    elif any("exceeded the supported input size" in exp for exp in bullet_explanations):
+        exp_explanation = (
+            f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "
+            f"({total_exp_bullets} bullet(s)); AI improvement was skipped because the request "
+            "exceeded the supported input size and original bullets were preserved."
+        )
     elif any("daily budget was exhausted" in exp for exp in bullet_explanations):
         exp_explanation = (
             f"Experience ({exp_status}): Processed {len(exp_entries)} experience block(s) "

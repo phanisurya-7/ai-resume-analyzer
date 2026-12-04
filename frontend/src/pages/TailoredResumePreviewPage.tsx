@@ -36,10 +36,12 @@ import { Loading } from '../components/ui/Loading'
 import { Modal } from '../components/ui/Modal'
 import { PageHeader } from '../components/ui/PageHeader'
 import {
+  type ParsedApiError,
   calculateResumeAtsScore,
   exportTailoredResumePdf,
   extractApiErrorMessage,
   extractBlobApiErrorMessage,
+  getApiErrorHeading,
   getResumeVersion,
   saveResumeVersion,
   tailorResumeById,
@@ -52,6 +54,7 @@ import type {
   TailoredResumeData,
 } from '../types/tailoring'
 import { isValidUuid, triggerBlobDownload } from '../utils/fileDownload'
+import { setActiveResumeId } from '../utils/activeResumeContext'
 import {
   buildPdfExportPayload,
   createDraftFromSavedVersion,
@@ -105,10 +108,7 @@ export function TailoredResumePreviewPage() {
           (locationState?.jobDescriptionText && !locationState?.initialTailoring)),
     ),
   )
-  const [errorState, setErrorState] = useState<{
-    message: string
-    statusCode?: number
-  } | null>(null)
+  const [errorState, setErrorState] = useState<ParsedApiError | null>(null)
 
   const [isResetModalOpen, setIsResetModalOpen] = useState(false)
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false)
@@ -172,12 +172,19 @@ export function TailoredResumePreviewPage() {
 
   const triggerManualTailor = useCallback(
     (targetId: string, jobDescriptionText: string) => {
+      if (isLoading) return
       setIsLoading(true)
       setErrorState(null)
       void runTailorRequest(targetId, jobDescriptionText)
     },
-    [runTailorRequest],
+    [isLoading, runTailorRequest],
   )
+
+  useEffect(() => {
+    if (isResumeIdValid) {
+      setActiveResumeId(resumeId)
+    }
+  }, [isResumeIdValid, resumeId])
 
   useEffect(() => {
     if (!isResumeIdValid || !isVersionIdValid) {
@@ -416,6 +423,7 @@ export function TailoredResumePreviewPage() {
 
   const handleManualJdSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (isLoading) return
     if (!jdInput.trim()) {
       setJdInputError(
         'Please paste a target job description to generate the tailored preview.',
@@ -583,11 +591,11 @@ export function TailoredResumePreviewPage() {
               </div>
               <div>
                 <h2 className="text-base font-semibold text-ink">
-                  {effectiveErrorState.statusCode === 404
-                    ? 'Resume not found or session expired'
-                    : effectiveErrorState.statusCode === 422
-                      ? 'Invalid preview request'
-                      : 'Unable to load tailored resume preview'}
+                  {getApiErrorHeading(effectiveErrorState, {
+                    defaultTitle: 'Unable to load tailored resume preview',
+                    notFoundTitle: 'Resume not found or session expired',
+                    validationTitle: 'Invalid preview request',
+                  })}
                 </h2>
                 <p className="mt-1 text-sm text-ink-muted">
                   {effectiveErrorState.message}

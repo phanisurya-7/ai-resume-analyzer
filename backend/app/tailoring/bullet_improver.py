@@ -6,7 +6,12 @@ import re
 
 from sqlalchemy.orm import Session
 
-from app.ai import AIGenerationRequest, AIProvider, get_ai_provider
+from app.ai import (
+    MAX_AI_PROMPT_CHARS,
+    AIProvider,
+    build_validated_ai_request,
+    get_ai_provider,
+)
 from app.core.config import settings
 from app.core.text_utils import clean_single_line, extract_bullet_body
 from app.job_description.schemas import JobDescriptionAnalysisData
@@ -453,13 +458,26 @@ def improve_experience_entries(
             "Preserved original bullet; AI provider credentials are not configured.",
         )
 
-    request = AIGenerationRequest(
-        prompt=_build_bullets_prompt(indexed_bullets, job_description_analysis),
+    prompt = _build_bullets_prompt(indexed_bullets, job_description_analysis)
+    request = build_validated_ai_request(
+        prompt=prompt,
         system_instruction=_BULLET_SYSTEM_INSTRUCTION,
         temperature=0.15,
         max_output_tokens=min(2048, 120 * len(indexed_bullets) + 128),
         response_mime_type="application/json",
     )
+    if request is None:
+        logger.warning(
+            "AI bullet improvement skipped because prompt length (%d) exceeded limit (%d).",
+            len(prompt),
+            MAX_AI_PROMPT_CHARS,
+        )
+        if execution_state is not None:
+            execution_state.input_too_large = True
+        return _preserve_original_entries(
+            entries,
+            "Preserved original bullet; AI improvement was skipped because the request exceeded the supported input size.",
+        )
 
     exec_outcome = execute_budgeted_ai_generation(
         provider=provider,

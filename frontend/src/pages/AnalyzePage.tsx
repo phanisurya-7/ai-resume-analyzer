@@ -29,6 +29,7 @@ import { Input, Textarea } from '../components/ui/FormControls'
 import { Loading } from '../components/ui/Loading'
 import { PageHeader } from '../components/ui/PageHeader'
 import { extractApiErrorMessage, uploadResumePdf } from '../services/api'
+import { setActiveResumeId } from '../utils/activeResumeContext'
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024 // 5 MB limit
 const MAX_JOB_DESCRIPTION_CHARS = 20000
@@ -132,6 +133,7 @@ export function AnalyzePage() {
 
   const handleAnalyzeSubmit = async (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault()
+    if (isSubmitting) return
     let hasError = false
     setSubmitError('')
 
@@ -164,6 +166,7 @@ export function AnalyzePage() {
     try {
       const uploadResponse = await uploadResumePdf(selectedFile)
       const resumeId = uploadResponse.data.resume_id
+      setActiveResumeId(resumeId)
       navigate(`/resumes/${resumeId}/preview`, {
         state: {
           jobDescriptionText: jobDescription,

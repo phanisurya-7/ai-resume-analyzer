@@ -12,8 +12,9 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import settings
 from app.db.base import Base
+from app.db.url import normalize_database_url
 import app.models  # noqa: F401 - register ORM tables on Base.metadata
 
 config = context.config
@@ -25,7 +26,7 @@ target_metadata = Base.metadata
 
 
 def _resolve_database_url() -> str:
-    """Resolve database URL from Alembic options, env var, or app settings."""
+    """Resolve and normalize database URL from Alembic options, env var, or app settings."""
     configured = (
         config.get_main_option("sqlalchemy.url")
         or os.getenv("DATABASE_URL")
@@ -35,15 +36,7 @@ def _resolve_database_url() -> str:
         raise RuntimeError(
             "DATABASE_URL must be configured before running Alembic migrations."
         )
-    url = configured.strip()
-    if url.startswith("sqlite:///") and not url.startswith("sqlite:///:memory:"):
-        raw_path = url.removeprefix("sqlite:///")
-        db_path = Path(raw_path)
-        if not db_path.is_absolute():
-            db_path = BACKEND_DIR / db_path
-            url = f"sqlite:///{db_path.as_posix()}"
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-    return url
+    return normalize_database_url(configured, create_sqlite_dir=True)
 
 
 def run_migrations_offline() -> None:
