@@ -1,4 +1,5 @@
 import ipaddress
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -217,11 +218,39 @@ class Settings(BaseSettings):
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
-    def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
-        """Support comma-separated origins or a list of origins."""
+    def parse_cors_origins(cls, value: object) -> list[str]:
+        """Support JSON array strings, comma-separated strings, or a list of origin strings."""
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
-        return value
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("[") or stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        "CORS_ORIGINS must be a valid JSON array of origin strings or a comma-separated string."
+                    ) from exc
+                if not isinstance(parsed, list) or not all(
+                    isinstance(item, str) for item in parsed
+                ):
+                    raise ValueError("CORS_ORIGINS JSON value must be a list of strings.")
+                raw_items = parsed
+            else:
+                raw_items = stripped.split(",")
+        elif isinstance(value, list):
+            if not all(isinstance(item, str) for item in value):
+                raise ValueError("CORS_ORIGINS must be a list of origin strings.")
+            raw_items = value
+        else:
+            raise ValueError(
+                "CORS_ORIGINS must be a list of origin strings or a comma-separated string."
+            )
+
+        cleaned = [item.strip() for item in raw_items if item.strip()]
+        if any(origin == "*" for origin in cleaned):
+            raise ValueError("Wildcard '*' origin is not permitted in CORS_ORIGINS.")
+        return cleaned
 
     @field_validator("ALLOWED_FILE_EXTENSIONS", mode="before")
     @classmethod
