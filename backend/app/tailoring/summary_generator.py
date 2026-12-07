@@ -204,6 +204,37 @@ def _build_resume_grounding_corpus(resume_analysis: ResumeAnalysisData) -> str:
     return "\n".join(parts)
 
 
+def _build_allowed_summary_skills(
+    resume_analysis: ResumeAnalysisData,
+    matching_result: ResumeMatchData,
+) -> set[str]:
+    """Collect verified resume skills from extracted skills and non-contact resume sections."""
+    allowed_skills = {
+        s.name.lower()
+        for s in (*resume_analysis.technical_skills, *resume_analysis.soft_skills)
+    }
+
+    evidence_sections_text = "\n".join(
+        sec.content
+        for sec in resume_analysis.detected_sections
+        if sec.section_name != "personal_information" and sec.content.strip()
+    )
+    if evidence_sections_text:
+        section_tech, section_soft = match_skills_in_text(evidence_sections_text)
+        allowed_skills.update(
+            skill.name.lower() for skill in (*section_tech, *section_soft)
+        )
+
+    for match in matching_result.matched_skills:
+        if any(
+            sec_name.strip() and sec_name != "personal_information"
+            for sec_name in match.resume_evidence_sections
+        ):
+            allowed_skills.add(match.name.lower())
+
+    return allowed_skills
+
+
 def validate_generated_summary(
     candidate_text: str,
     *,
@@ -221,9 +252,7 @@ def validate_generated_summary(
     corpus_lower = corpus.lower()
     cleaned_lower = cleaned.lower()
 
-    allowed_skills = {
-        s.name.lower() for s in (*resume_analysis.technical_skills, *resume_analysis.soft_skills)
-    }
+    allowed_skills = _build_allowed_summary_skills(resume_analysis, matching_result)
     tech_found, soft_found = match_skills_in_text(cleaned)
     for detected_skill in (*tech_found, *soft_found):
         if detected_skill.name.lower() not in allowed_skills:

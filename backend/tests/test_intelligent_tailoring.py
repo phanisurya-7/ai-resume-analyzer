@@ -22,6 +22,7 @@ from app.matching.matcher import match_resume_to_job
 from app.resume.analyzer import analyze_resume
 from app.resume.registry import resume_registry
 from app.tailoring.engine import tailor_resume
+from app.tailoring.schemas import TailoredResumeData
 
 pytestmark = pytest.mark.usefixtures("isolated_usage_db")
 
@@ -278,3 +279,102 @@ def test_intelligent_tailoring_anti_fabrication_and_route_integration(
     finally:
         app.dependency_overrides.clear()
         resume_registry.clear()
+
+
+def test_generation_metadata_and_disclaimer_cover_all_modes() -> None:
+    """Verify generation metadata and disclaimer match actual per-section AI vs deterministic outcomes."""
+    resume_text = (
+        "Professional Summary\n"
+        "Software engineer building web services.\n\n"
+        "Technical Skills\n"
+        "Python, FastAPI\n\n"
+        "Work Experience\n"
+        "Acme Corp | Software Engineer\n"
+        "• Responsible for building Python APIs with FastAPI.\n\n"
+        "Education\n"
+        "B.S. Computer Science"
+    )
+    jd_text = "Required Skills: Python, FastAPI, Kubernetes"
+    resume, jd, match_res = _prepare(resume_text, jd_text)
+
+    # 1. Entirely deterministic
+    det = tailor_resume(resume, jd, match_res, ai_provider=DisabledAIProvider())
+    assert det.generation_metadata.mode == "deterministic"
+    assert det.generation_metadata.summary == "deterministic"
+    assert det.generation_metadata.experience_bullets == "deterministic"
+    assert det.generation_metadata.deterministic_sections == [
+        "skills",
+        "projects",
+        "education",
+        "certifications",
+    ]
+    assert "generated deterministically" in det.disclaimer.lower()
+
+    # 2. AI-generated summary AND experience bullets (alongside deterministic sections)
+    both_ai = tailor_resume(
+        resume,
+        jd,
+        match_res,
+        ai_provider=_RecordingGeminiStub(
+            summary_text="Software engineer focused on Python and FastAPI web services.",
+            bullet_items=[{"id": "0", "improved_text": "Built Python APIs with FastAPI."}],
+        ),
+    )
+    assert both_ai.generation_metadata.mode == "ai_assisted"
+    assert both_ai.generation_metadata.summary == "ai_assisted"
+    assert both_ai.generation_metadata.experience_bullets == "ai_assisted"
+    assert "professional summary and experience bullets" in both_ai.disclaimer.lower()
+    assert "deterministic processing for skills, projects, education, and certifications" in both_ai.disclaimer.lower()
+    assert "generated deterministically" not in both_ai.disclaimer.lower()
+
+    # 3. Mixed: AI summary + deterministic fallback experience bullets (bullet attempts metric invention)
+    ai_sum_det_exp = tailor_resume(
+        resume,
+        jd,
+        match_res,
+        ai_provider=_RecordingGeminiStub(
+            summary_text="Software engineer focused on Python and FastAPI web services.",
+            bullet_items=[
+                {"id": "0", "improved_text": "Built Python APIs with FastAPI reducing latency by 50%."}
+            ],
+        ),
+    )
+    assert ai_sum_det_exp.generation_metadata.mode == "mixed"
+    assert ai_sum_det_exp.generation_metadata.summary == "ai_assisted"
+    assert ai_sum_det_exp.generation_metadata.experience_bullets == "deterministic_fallback"
+    assert "mixed generation" in ai_sum_det_exp.disclaimer.lower()
+    assert "professional summary was generated with ai assistance" in ai_sum_det_exp.disclaimer.lower()
+    assert "experience bullets used deterministic fallback" in ai_sum_det_exp.disclaimer.lower()
+
+    # 4. Mixed: Deterministic fallback summary (attempts missing skill) + AI experience bullets
+    det_sum_ai_exp = tailor_resume(
+        resume,
+        jd,
+        match_res,
+        ai_provider=_RecordingGeminiStub(
+            summary_text="Software engineer experienced in Python, FastAPI, and Kubernetes.",
+            bullet_items=[{"id": "0", "improved_text": "Built Python APIs with FastAPI."}],
+        ),
+    )
+    assert det_sum_ai_exp.generation_metadata.mode == "mixed"
+    assert det_sum_ai_exp.generation_metadata.summary == "deterministic_fallback"
+    assert det_sum_ai_exp.generation_metadata.experience_bullets == "ai_assisted"
+    assert "mixed generation" in det_sum_ai_exp.disclaimer.lower()
+    assert "experience bullets were generated with ai assistance" in det_sum_ai_exp.disclaimer.lower()
+    assert "professional summary used deterministic fallback" in det_sum_ai_exp.disclaimer.lower()
+
+
+def test_tailored_resume_data_generation_metadata_backward_compatibility() -> None:
+    """Verify older TailoredResumeData payloads omitting generation_metadata still validate cleanly."""
+    resume, jd, match_res = _prepare(
+        "Technical Skills\nPython\n\nWork Experience\nAcme\n• Built Python scripts.",
+        "Required Skills: Python",
+    )
+    tailored = tailor_resume(resume, jd, match_res, ai_provider=DisabledAIProvider())
+    legacy_payload = tailored.model_dump()
+    legacy_payload.pop("generation_metadata")
+
+    restored = TailoredResumeData.model_validate(legacy_payload)
+    assert restored.generation_metadata.mode == "deterministic"
+    assert restored.generation_metadata.summary == "deterministic"
+    assert restored.generation_metadata.experience_bullets == "deterministic"

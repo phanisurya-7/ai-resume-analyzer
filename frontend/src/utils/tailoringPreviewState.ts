@@ -5,6 +5,7 @@ import type {
   ReviewStatus,
   TailoredResumeData,
   TailoredResumePdfExportPayload,
+  TailoringGenerationMetadata,
   TailoringStatus,
 } from '../types/tailoring'
 
@@ -99,6 +100,7 @@ export interface EditableTailoredResume {
   certifications: EditablePreservedSection
   changeExplanations: string[]
   sourceEvidenceSections: string[]
+  generationMetadata?: TailoringGenerationMetadata
   disclaimer: string
 }
 
@@ -227,6 +229,12 @@ export function createEditableDraft(
     },
     changeExplanations: [...data.change_explanations],
     sourceEvidenceSections: [...data.source_evidence_sections],
+    generationMetadata: data.generation_metadata
+      ? {
+          ...data.generation_metadata,
+          deterministic_sections: [...data.generation_metadata.deterministic_sections],
+        }
+      : undefined,
     disclaimer: data.disclaimer,
   }
 }

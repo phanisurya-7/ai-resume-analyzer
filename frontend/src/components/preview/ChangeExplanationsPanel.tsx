@@ -1,4 +1,5 @@
 import { FileDiff, ShieldAlert } from 'lucide-react'
+import type { TailoringGenerationMetadata } from '../../types/tailoring'
 import type { EditableTailoredResume } from '../../utils/tailoringPreviewState'
 import { Badge } from '../ui/Badge'
 import {
@@ -25,9 +26,37 @@ interface ComparisonEntry {
   requiresVerification: boolean
 }
 
+interface GenerationFooterStatus {
+  label: string
+  tone: 'brand' | 'neutral' | 'warning'
+}
+
+function getGenerationFooterStatus(
+  metadata?: TailoringGenerationMetadata,
+): GenerationFooterStatus | null {
+  if (!metadata) return null
+  if (metadata.mode === 'ai_assisted') {
+    return {
+      label: 'AI-Assisted + Deterministic',
+      tone: 'brand',
+    }
+  }
+  if (metadata.mode === 'mixed') {
+    return {
+      label: 'Mixed: AI + Deterministic',
+      tone: 'warning',
+    }
+  }
+  return {
+    label: 'Deterministic',
+    tone: 'neutral',
+  }
+}
+
 export function ChangeExplanationsPanel({
   draft,
 }: ChangeExplanationsPanelProps) {
+  const generationFooterStatus = getGenerationFooterStatus(draft.generationMetadata)
   const comparisons: ComparisonEntry[] = []
 
   if (draft.summary.text || draft.summary.originalText) {
@@ -205,8 +234,18 @@ export function ChangeExplanationsPanel({
           </div>
         )}
 
-        <div className="border-t border-line pt-3 text-[11px] leading-relaxed text-ink-muted">
-          {draft.disclaimer}
+        <div className="space-y-2 border-t border-line pt-3 text-[11px] leading-relaxed text-ink-muted">
+          {generationFooterStatus && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                Generation Method
+              </span>
+              <Badge tone={generationFooterStatus.tone}>
+                {generationFooterStatus.label}
+              </Badge>
+            </div>
+          )}
+          <p>{draft.disclaimer}</p>
         </div>
       </CardContent>
     </Card>

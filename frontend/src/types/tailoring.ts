@@ -3,6 +3,19 @@ export type BulletStatus = 'rewritten' | 'retained'
 export type PreservedStatus = 'retained' | 'insufficient_evidence'
 export type RequirementLevel = 'required' | 'preferred'
 export type ReviewStatus = 'pending_user_review' | 'approved_by_user'
+export type GenerationMode = 'deterministic' | 'ai_assisted' | 'mixed'
+export type SectionGenerationMethod =
+  | 'ai_assisted'
+  | 'deterministic'
+  | 'deterministic_fallback'
+  | 'not_applicable'
+
+export interface TailoringGenerationMetadata {
+  mode: GenerationMode
+  summary: SectionGenerationMethod
+  experience_bullets: SectionGenerationMethod
+  deterministic_sections: string[]
+}
 
 export interface UploadedResumeData {
   resume_id: string
@@ -100,6 +113,7 @@ export interface TailoredResumeData {
   certifications: PreservedSectionItem
   change_explanations: string[]
   source_evidence_sections: string[]
+  generation_metadata?: TailoringGenerationMetadata
   disclaimer: string
 }
 

@@ -430,3 +430,38 @@ describe('hasRenderableExportContent', () => {
     ).toBe(true)
   })
 })
+
+describe('generationMetadata mapping and saved-version compatibility', () => {
+  it('maps generation_metadata when present and stays compatible with legacy and saved payloads', () => {
+    const withMeta = createEditableDraft(
+      makeTailoredData({
+        generation_metadata: {
+          mode: 'mixed',
+          summary: 'ai_assisted',
+          experience_bullets: 'deterministic_fallback',
+          deterministic_sections: ['skills', 'projects', 'education', 'certifications'],
+        },
+        disclaimer: 'Mixed generation disclaimer.',
+      }),
+    )
+    expect(withMeta.generationMetadata).toEqual({
+      mode: 'mixed',
+      summary: 'ai_assisted',
+      experience_bullets: 'deterministic_fallback',
+      deterministic_sections: ['skills', 'projects', 'education', 'certifications'],
+    })
+
+    const legacyWithoutMeta = createEditableDraft(makeTailoredData())
+    expect(legacyWithoutMeta.generationMetadata).toBeUndefined()
+    expect(legacyWithoutMeta.disclaimer).toBe('Review required.')
+
+    const savedRecord = makeSavedVersion()
+    const saved = createDraftFromSavedVersion(
+      savedRecord.resume_document_id,
+      'alex.pdf',
+      savedRecord,
+    )
+    expect(saved.generationMetadata).toBeUndefined()
+    expect(saved.disclaimer).toContain('Loaded from a persisted resume version')
+  })
+})

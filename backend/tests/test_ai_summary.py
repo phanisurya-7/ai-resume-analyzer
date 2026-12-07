@@ -20,6 +20,7 @@ from app.api.v1.endpoints.resumes import get_upload_dir
 from app.job_description.parser import analyze_job_description
 from app.main import app
 from app.matching.matcher import match_resume_to_job
+from app.matching.schemas import MatchedSkill
 from app.resume.analyzer import analyze_resume
 from app.resume.registry import resume_registry
 from app.tailoring.engine import tailor_resume
@@ -325,3 +326,177 @@ def test_tailor_api_endpoint_integrates_gemini_summary_safely(
     finally:
         app.dependency_overrides.clear()
         resume_registry.clear()
+
+
+def test_ai_summary_accepts_skills_grounded_in_original_summary() -> None:
+    """Verify technical and soft skills present in the original summary pass validation."""
+    resume_text = (
+        "Professional Summary\n"
+        "Software engineer with strong communication, leadership, and RESTful API experience.\n\n"
+        "Technical Skills\n"
+        "Python, FastAPI"
+    )
+    jd_text = "Required Skills: Python, FastAPI, Communication, Leadership"
+    resume, jd, match_res = _analyze_inputs(resume_text, jd_text)
+
+    candidate = (
+        "Software engineer experienced in Python, FastAPI, RESTful services, "
+        "strong communication, and team leadership."
+    )
+    is_valid, reason = validate_generated_summary(
+        candidate,
+        resume_analysis=resume,
+        matching_result=match_res,
+    )
+    assert is_valid is True, reason
+
+    stub = _StubGeminiProvider(candidate)
+    summary = generate_professional_summary(
+        resume_analysis=resume,
+        job_description_analysis=jd,
+        matching_result=match_res,
+        ai_provider=stub,
+    )
+    assert summary.status == "rewritten"
+    assert summary.tailored_text == candidate
+
+
+def test_ai_summary_accepts_skills_grounded_in_certifications() -> None:
+    """Verify verified skills appearing in certifications are accepted in AI summaries."""
+    resume_text = (
+        "Professional Summary\n"
+        "Backend engineer building web applications.\n\n"
+        "Technical Skills\n"
+        "Python, FastAPI\n\n"
+        "Certifications\n"
+        "AWS Certified Cloud Practitioner\n"
+        "TensorFlow Developer Certificate"
+    )
+    jd_text = "Required Skills: Python, FastAPI, AWS"
+    resume, jd, match_res = _analyze_inputs(resume_text, jd_text)
+
+    candidate = (
+        "Backend engineer building Python and FastAPI web applications with AWS and TensorFlow exposure."
+    )
+    is_valid, reason = validate_generated_summary(
+        candidate,
+        resume_analysis=resume,
+        matching_result=match_res,
+    )
+    assert is_valid is True, reason
+
+    stub = _StubGeminiProvider(candidate)
+    summary = generate_professional_summary(
+        resume_analysis=resume,
+        job_description_analysis=jd,
+        matching_result=match_res,
+        ai_provider=stub,
+    )
+    assert summary.status == "rewritten"
+    assert summary.tailored_text == candidate
+
+
+def test_ai_summary_accepts_skills_grounded_in_education() -> None:
+    """Verify verified skills appearing in education coursework are accepted in AI summaries."""
+    resume_text = (
+        "Professional Summary\n"
+        "Software developer focused on data-backed applications.\n\n"
+        "Technical Skills\n"
+        "Python\n\n"
+        "Education\n"
+        "B.S. in Computer Science — Coursework: SQL, Machine Learning"
+    )
+    jd_text = "Required Skills: Python, SQL, Machine Learning"
+    resume, jd, match_res = _analyze_inputs(resume_text, jd_text)
+
+    candidate = (
+        "Software developer applying Python, SQL, and Machine Learning to data-backed applications."
+    )
+    is_valid, reason = validate_generated_summary(
+        candidate,
+        resume_analysis=resume,
+        matching_result=match_res,
+    )
+    assert is_valid is True, reason
+
+    stub = _StubGeminiProvider(candidate)
+    summary = generate_professional_summary(
+        resume_analysis=resume,
+        job_description_analysis=jd,
+        matching_result=match_res,
+        ai_provider=stub,
+    )
+    assert summary.status == "rewritten"
+    assert summary.tailored_text == candidate
+
+
+def test_ai_summary_still_rejects_unsupported_and_jd_only_skills() -> None:
+    """Verify unverified skills absent from resume evidence remain rejected."""
+    resume_text = (
+        "Professional Summary\n"
+        "Backend engineer building web APIs.\n\n"
+        "Technical Skills\n"
+        "Python, FastAPI\n\n"
+        "Certifications\n"
+        "AWS Certified Cloud Practitioner"
+    )
+    jd_text = "Required Skills: Python, FastAPI, Kubernetes, Docker"
+    resume, jd, match_res = _analyze_inputs(resume_text, jd_text)
+
+    for bad_summary in (
+        "Backend engineer building Python and FastAPI web APIs using Kubernetes.",
+        "Backend engineer building Python and FastAPI web APIs with leadership.",
+    ):
+        is_valid, reason = validate_generated_summary(
+            bad_summary,
+            resume_analysis=resume,
+            matching_result=match_res,
+        )
+        assert is_valid is False
+        assert reason == "Summary referenced unverified technical or soft skills."
+
+    # Synthetic MatchedSkill without non-contact resume evidence must not unlock JD-only skills.
+    synthetic_match = match_res.model_copy(
+        update={
+            "matched_skills": [
+                *match_res.matched_skills,
+                MatchedSkill(
+                    name="Kubernetes",
+                    category="tools",
+                    requirement_level="required",
+                    skill_type="technical",
+                    resume_evidence_sections=[],
+                ),
+            ]
+        }
+    )
+    is_valid_synth, reason_synth = validate_generated_summary(
+        "Backend engineer building Python and FastAPI web APIs using Kubernetes.",
+        resume_analysis=resume,
+        matching_result=synthetic_match,
+    )
+    assert is_valid_synth is False
+    assert reason_synth == "Summary referenced unverified technical or soft skills."
+
+
+def test_ai_summary_rejects_skills_present_only_in_personal_info_urls() -> None:
+    """Verify contact URLs in personal_information do not validate unverified technical skills."""
+    resume_text = (
+        "Alex Jordan\n"
+        "alex@example.com | https://github.com/alexjordan\n\n"
+        "Professional Summary\n"
+        "Backend engineer building web APIs.\n\n"
+        "Technical Skills\n"
+        "Python, FastAPI"
+    )
+    jd_text = "Required Skills: Python, FastAPI"
+    resume, jd, match_res = _analyze_inputs(resume_text, jd_text)
+
+    candidate = "Backend engineer building Python and FastAPI web APIs with GitHub workflows."
+    is_valid, reason = validate_generated_summary(
+        candidate,
+        resume_analysis=resume,
+        matching_result=match_res,
+    )
+    assert is_valid is False
+    assert reason == "Summary referenced unverified technical or soft skills."

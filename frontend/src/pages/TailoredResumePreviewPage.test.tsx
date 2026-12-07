@@ -911,5 +911,68 @@ describe('TailoredResumePreviewPage', () => {
     expect(
       await screen.findByText('Updated Version v2 successfully.'),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Loaded from a persisted resume version/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Generation Method')).not.toBeInTheDocument()
   })
+
+  it.each([
+    {
+      label: 'Deterministic',
+      mode: 'deterministic' as const,
+      summary: 'deterministic' as const,
+      experience: 'deterministic' as const,
+      disclaimer:
+        'This tailored draft was generated deterministically from verified resume evidence.',
+    },
+    {
+      label: 'AI-Assisted + Deterministic',
+      mode: 'ai_assisted' as const,
+      summary: 'ai_assisted' as const,
+      experience: 'ai_assisted' as const,
+      disclaimer:
+        'This tailored draft used AI-assisted generation for the Professional Summary and Experience bullets, combined with deterministic processing for skills, projects, education, and certifications.',
+    },
+    {
+      label: 'Mixed: AI + Deterministic',
+      mode: 'mixed' as const,
+      summary: 'ai_assisted' as const,
+      experience: 'deterministic_fallback' as const,
+      disclaimer:
+        'This tailored draft used mixed generation: the Professional Summary was generated with AI assistance, while Experience bullets used deterministic fallback.',
+    },
+  ])(
+    'displays accurate footer status badge and disclaimer for $mode generation',
+    async ({ label, mode, summary, experience, disclaimer }) => {
+      const sample = createSampleTailoringData({
+        generation_metadata: {
+          mode,
+          summary,
+          experience_bullets: experience,
+          deterministic_sections: [
+            'skills',
+            'projects',
+            'education',
+            'certifications',
+          ],
+        },
+        disclaimer,
+      })
+
+      vi.spyOn(api, 'tailorResumeById').mockResolvedValue({
+        success: true,
+        message: 'ok',
+        data: sample,
+      })
+
+      renderPreviewRoute(VALID_RESUME_ID, {
+        jobDescriptionText: 'Python FastAPI',
+      })
+
+      expect(await screen.findByText(disclaimer)).toBeInTheDocument()
+      expect(screen.getByText('Generation Method')).toBeInTheDocument()
+      expect(screen.getByText(label)).toBeInTheDocument()
+    },
+  )
 })

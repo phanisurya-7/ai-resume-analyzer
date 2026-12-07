@@ -7,6 +7,13 @@ from app.job_description.schemas import JobDescriptionAnalyzeRequest
 TailorResumeRequest = JobDescriptionAnalyzeRequest
 
 TailoringStatus = Literal["rewritten", "retained", "insufficient_evidence"]
+GenerationMode = Literal["deterministic", "ai_assisted", "mixed"]
+SectionGenerationMethod = Literal[
+    "ai_assisted",
+    "deterministic",
+    "deterministic_fallback",
+    "not_applicable",
+]
 
 
 class TailoredSummary(BaseModel):
@@ -108,6 +115,32 @@ class PreservedSectionItem(BaseModel):
     requires_user_review: bool = Field(default=True)
 
 
+class TailoringGenerationMetadata(BaseModel):
+    """Per-section generation provenance for a tailored resume draft."""
+
+    mode: GenerationMode = Field(
+        default="deterministic",
+        description="Overall tailoring mode: deterministic, ai_assisted, or mixed.",
+    )
+    summary: SectionGenerationMethod = Field(
+        default="deterministic",
+        description="Generation method used for the professional summary.",
+    )
+    experience_bullets: SectionGenerationMethod = Field(
+        default="deterministic",
+        description="Generation method used for experience and internship bullets.",
+    )
+    deterministic_sections: list[str] = Field(
+        default_factory=lambda: [
+            "skills",
+            "projects",
+            "education",
+            "certifications",
+        ],
+        description="Sections always processed deterministically without AI rewriting.",
+    )
+
+
 class TailoredResumeData(BaseModel):
     """Complete structured tailored resume draft grounded in verified evidence."""
 
@@ -125,6 +158,10 @@ class TailoredResumeData(BaseModel):
     certifications: PreservedSectionItem
     change_explanations: list[str] = Field(default_factory=list)
     source_evidence_sections: list[str] = Field(default_factory=list)
+    generation_metadata: TailoringGenerationMetadata = Field(
+        default_factory=TailoringGenerationMetadata,
+        description="Structured generation provenance indicating AI-assisted vs. deterministic processing.",
+    )
     disclaimer: str
 
 

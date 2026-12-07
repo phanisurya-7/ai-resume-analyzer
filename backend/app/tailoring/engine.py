@@ -16,13 +16,17 @@ from app.resume.schemas import DetectedSection, ExtractedSkill, ResumeAnalysisDa
 from app.resume.skill_extractor import match_skills_in_text
 from app.tailoring.bullet_improver import improve_experience_entries
 from app.tailoring.schemas import (
+    GenerationMode,
     PreservedSectionItem,
+    SectionGenerationMethod,
     TailoredBullet,
     TailoredExperienceEntry,
     TailoredProjectItem,
     TailoredResumeData,
     TailoredSkillItem,
     TailoredSkillsSection,
+    TailoredSummary,
+    TailoringGenerationMetadata,
     TailoringStatus,
 )
 from app.tailoring.summary_generator import generate_professional_summary
@@ -67,6 +71,146 @@ _TAILORING_DISCLAIMER = (
     "without adding missing job description skills or inventing metrics. User review is "
     "required before treating this content as final."
 )
+_DETERMINISTIC_SECTIONS: tuple[str, ...] = (
+    "skills",
+    "projects",
+    "education",
+    "certifications",
+)
+_FALLBACK_BULLET_MARKERS: tuple[str, ...] = (
+    "anti-fabrication validation",
+    "no ai revision returned",
+    "ai provider",
+    "ai bullet improvement",
+    "ai improvement was skipped",
+    "daily budget was exhausted",
+    "usage could not be verified",
+    "ai response format was invalid",
+    "exceeded the configured limit",
+)
+
+
+def _determine_summary_generation_method(summary: TailoredSummary) -> SectionGenerationMethod:
+    explanation = summary.change_explanation.lower()
+    if " via ai" in explanation:
+        return "ai_assisted"
+    if summary.status == "insufficient_evidence":
+        return "not_applicable"
+    if "deterministic fallback" in explanation or "ai summary unavailable" in explanation:
+        return "deterministic_fallback"
+    return "deterministic"
+
+
+def _determine_experience_generation_method(
+    exp_entries: list[TailoredExperienceEntry],
+) -> tuple[SectionGenerationMethod, bool]:
+    bullets = [bullet for entry in exp_entries for bullet in entry.bullets]
+    if not bullets:
+        return "not_applicable", False
+
+    ai_count = sum(1 for b in bullets if " via ai" in b.change_explanation.lower())
+    has_fallback = any(
+        any(marker in b.change_explanation.lower() for marker in _FALLBACK_BULLET_MARKERS)
+        for b in bullets
+    )
+    if ai_count > 0:
+        return "ai_assisted", has_fallback
+    if has_fallback:
+        return "deterministic_fallback", True
+    return "deterministic", False
+
+
+def _build_generation_metadata_and_disclaimer(
+    summary: TailoredSummary,
+    exp_entries: list[TailoredExperienceEntry],
+) -> tuple[TailoringGenerationMetadata, str]:
+    summary_method = _determine_summary_generation_method(summary)
+    exp_method, has_partial_exp_fallback = _determine_experience_generation_method(exp_entries)
+
+    summary_used_ai = summary_method == "ai_assisted"
+    exp_used_ai = exp_method == "ai_assisted"
+
+    mode: GenerationMode
+    if not summary_used_ai and not exp_used_ai:
+        mode = "deterministic"
+    elif (
+        (summary_used_ai and exp_used_ai and not has_partial_exp_fallback)
+        or (summary_used_ai and exp_method == "not_applicable")
+        or (summary_method == "not_applicable" and exp_used_ai and not has_partial_exp_fallback)
+    ):
+        mode = "ai_assisted"
+    else:
+        mode = "mixed"
+
+    if mode == "deterministic":
+        if summary_method == "deterministic_fallback" or exp_method == "deterministic_fallback":
+            disclaimer = (
+                "AI generation fell back to deterministic processing (no AI-generated edits were accepted). "
+                "All sections were produced deterministically from verified resume evidence without adding "
+                "missing job description skills or inventing metrics. User review is required before treating "
+                "this content as final."
+            )
+        else:
+            disclaimer = _TAILORING_DISCLAIMER
+    elif mode == "ai_assisted":
+        if summary_used_ai and exp_used_ai:
+            ai_scope = "the Professional Summary and Experience bullets"
+        elif summary_used_ai:
+            ai_scope = "the Professional Summary"
+        else:
+            ai_scope = "Experience bullets"
+        disclaimer = (
+            f"This tailored draft used AI-assisted generation for {ai_scope}, combined with "
+            "deterministic processing for skills, projects, education, and certifications from "
+            "verified resume evidence without adding missing job description skills or inventing "
+            "metrics. User review is required before treating this content as final."
+        )
+    else:
+        if summary_used_ai and exp_used_ai and has_partial_exp_fallback:
+            mixed_detail = (
+                "the Professional Summary and accepted Experience bullets were generated with AI assistance, "
+                "while unaccepted Experience bullets used deterministic fallback, alongside deterministic "
+                "processing for skills, projects, education, and certifications"
+            )
+        elif not summary_used_ai and exp_used_ai and has_partial_exp_fallback:
+            mixed_detail = (
+                "accepted Experience bullets were generated with AI assistance, while unaccepted "
+                "Experience bullets used deterministic fallback and the Professional Summary, skills, "
+                "projects, education, and certifications were processed deterministically"
+            )
+        elif summary_used_ai:
+            exp_note = (
+                "Experience bullets used deterministic fallback, alongside deterministic processing for "
+                "skills, projects, education, and certifications"
+                if exp_method == "deterministic_fallback"
+                else "Experience bullets and all other sections (skills, projects, education, and certifications) were processed deterministically"
+            )
+            mixed_detail = (
+                f"the Professional Summary was generated with AI assistance, while {exp_note}"
+            )
+        else:
+            sum_note = (
+                "the Professional Summary used deterministic fallback, alongside deterministic processing for "
+                "skills, projects, education, and certifications"
+                if summary_method == "deterministic_fallback"
+                else "the Professional Summary and all other sections (skills, projects, education, and certifications) were processed deterministically"
+            )
+            mixed_detail = (
+                f"Experience bullets were generated with AI assistance, while {sum_note}"
+            )
+        disclaimer = (
+            f"This tailored draft used mixed generation: {mixed_detail} from verified resume evidence "
+            "without adding missing job description skills or inventing metrics. User review is required "
+            "before treating this content as final."
+        )
+
+    metadata = TailoringGenerationMetadata(
+        mode=mode,
+        summary=summary_method,
+        experience_bullets=exp_method,
+        deterministic_sections=list(_DETERMINISTIC_SECTIONS),
+    )
+    return metadata, disclaimer
 
 
 def _find_section(
@@ -591,6 +735,10 @@ def tailor_resume(
             if sec_name and sec_name not in source_evidence_sections:
                 source_evidence_sections.append(sec_name)
 
+    generation_metadata, disclaimer = _build_generation_metadata_and_disclaimer(
+        summary, exp_entries
+    )
+
     return TailoredResumeData(
         resume_id=resume_analysis.resume_id,
         filename=resume_analysis.filename,
@@ -606,5 +754,6 @@ def tailor_resume(
         certifications=certifications,
         change_explanations=change_explanations,
         source_evidence_sections=source_evidence_sections,
-        disclaimer=_TAILORING_DISCLAIMER,
+        generation_metadata=generation_metadata,
+        disclaimer=disclaimer,
     )
